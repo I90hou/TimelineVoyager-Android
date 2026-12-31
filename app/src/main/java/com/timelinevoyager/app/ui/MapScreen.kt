@@ -95,8 +95,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -340,18 +343,53 @@ private fun MapActionButtons(
                 }
             }
         }
-        TvPressSurface(
-            onClick = {
-                if (state.hasGpsPermission()) state.locateCurrentLocation(onPermissionRequired = { onRequestGpsPermission(true) })
-                else onRequestGpsPermission(true)
-            },
-            shape = CircleShape,
-            color = TvColors.surface.copy(alpha = 0.90f),
-            borderColor = TvColors.outline,
-            modifier = Modifier.size(48.dp).semantics { contentDescription = "定位到当前位置" }
-        ) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CurrentLocationGlyph(TvColors.text, Modifier.size(22.dp))
+        val locating = state.locateInProgress
+        val staleLocation = state.gpsCurrentLocationStale && state.gpsCurrentLocation != null
+        val locateLabel = localized("定位到当前位置")
+        val locateStateLabel = localized(
+            when {
+                locating -> "正在定位"
+                staleLocation -> "上次位置"
+                state.gpsCurrentLocation != null -> "已定位"
+                else -> "尚未定位"
+            }
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TvPressSurface(
+                onClick = {
+                    if (state.hasGpsPermission()) state.locateCurrentLocation(onPermissionRequired = { onRequestGpsPermission(true) })
+                    else onRequestGpsPermission(true)
+                },
+                enabled = !locating,
+                shape = CircleShape,
+                color = if (locating) TvColors.accent.copy(alpha = 0.16f) else TvColors.surface.copy(alpha = 0.90f),
+                borderColor = if (locating) TvColors.accent else TvColors.outline,
+                modifier = Modifier.size(48.dp).semantics {
+                    contentDescription = locateLabel
+                    stateDescription = locateStateLabel
+                }
+            ) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    if (locating) {
+                        CircularProgressIndicator(
+                            color = TvColors.accent,
+                            strokeWidth = 2.4.dp,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    } else {
+                        CurrentLocationGlyph(
+                            if (staleLocation) TvColors.text2 else TvColors.text,
+                            Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+            AnimatedVisibility(
+                visible = staleLocation && !locating,
+                enter = fadeIn(tween(160)),
+                exit = fadeOut(tween(120))
+            ) {
+                StaleLocationPill(Modifier.padding(start = 8.dp))
             }
         }
         if (tracker == null) return@Column
@@ -1712,13 +1750,29 @@ private fun InfoPill(text: String) {
 }
 
 @Composable
+private fun StaleLocationPill(modifier: Modifier = Modifier) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = TvColors.surface.copy(alpha = 0.92f),
+        border = androidx.compose.foundation.BorderStroke(1.dp, TvColors.outline),
+        modifier = modifier
+    ) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(6.dp).clip(CircleShape).background(TvColors.text2.copy(alpha = 0.75f)))
+            Spacer(Modifier.width(6.dp))
+            Text(localized("上次位置"), color = TvColors.text2, fontSize = 11.5.sp, maxLines = 1)
+        }
+    }
+}
+
+@Composable
 fun TvToastPill(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(999.dp),
         color = TvColors.surface3.copy(alpha = 0.97f),
         border = androidx.compose.foundation.BorderStroke(1.dp, TvColors.outline),
-        modifier = modifier
+        modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite }
     ) {
         Text(
             text,
@@ -1772,6 +1826,7 @@ fun TvBusyOverlay(text: String) {
 fun TvPressSurface(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(18.dp),
     color: Color = TvColors.surface2,
     borderColor: Color? = null,
@@ -1780,12 +1835,13 @@ fun TvPressSurface(
     val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.975f else 1f,
+        targetValue = if (pressed && enabled) 0.975f else 1f,
         animationSpec = spring(dampingRatio = 0.55f, stiffness = 650f),
         label = "pressScale"
     )
     Surface(
         onClick = onClick,
+        enabled = enabled,
         interactionSource = interaction,
         shape = shape,
         color = color,

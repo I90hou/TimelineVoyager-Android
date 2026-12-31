@@ -78,6 +78,7 @@ class MapController(private val context: Context) {
     private var adminSelectionShown: Boolean = false
     private var geofencesJson: String = EMPTY_ADMIN
     private var currentLocationJson: String = GeoJsonBuilder.EMPTY
+    private var currentLocationStale: Boolean = false
     private var adminCountyLoaded: Boolean = false
     // 地图样式与首屏轨迹都就绪前不切换热力图层显隐，规避 MapLibre 原生渲染并发崩溃
     private var heatGateReady: Boolean = false
@@ -447,6 +448,7 @@ class MapController(private val context: Context) {
                 PropertyFactory.circleStrokeOpacity(1.0f)
             )
         )
+        applyCurrentLocationStyle(st)
         // 照片热力层固定创建在样式加载阶段，运行期只替换 GeoJsonSource；
         // 优先动态插到首个 SymbolLayer 之下，找不到/失败时使用显式 fallback，避免样式结构变化导致创建失败。
         val photoLayer = HeatStyle.createPhotoHeatLayer(brightStyle)
@@ -602,9 +604,36 @@ class MapController(private val context: Context) {
         style?.getSourceAs<GeoJsonSource>(SRC_GEOFENCES)?.setGeoJson(json)
     }
 
-    fun setCurrentLocation(lat: Double, lng: Double) {
+    fun setCurrentLocation(lat: Double, lng: Double, stale: Boolean = false) {
+        currentLocationStale = stale
         currentLocationJson = GeoJsonBuilder.pointJson(TrackPoint(lat = lat, lng = lng))
-        style?.getSourceAs<GeoJsonSource>(SRC_CURRENT_LOCATION)?.setGeoJson(currentLocationJson)
+        val st = style
+        st?.getSourceAs<GeoJsonSource>(SRC_CURRENT_LOCATION)?.setGeoJson(currentLocationJson)
+        applyCurrentLocationStyle(st)
+    }
+
+    private fun applyCurrentLocationStyle(st: Style?) {
+        val layer = st?.getLayer(LAYER_CURRENT_LOCATION) as? CircleLayer ?: return
+        if (currentLocationStale) {
+            // 上一次位置：灰色半透明，和实时蓝色定位点明确区分。
+            layer.setProperties(
+                PropertyFactory.circleRadius(7.0f),
+                PropertyFactory.circleColor(Color.parseColor("#8E949E")),
+                PropertyFactory.circleOpacity(0.58f),
+                PropertyFactory.circleStrokeWidth(2.4f),
+                PropertyFactory.circleStrokeColor(Color.parseColor("#D5DAE1")),
+                PropertyFactory.circleStrokeOpacity(0.72f)
+            )
+        } else {
+            layer.setProperties(
+                PropertyFactory.circleRadius(8.0f),
+                PropertyFactory.circleColor(Color.parseColor("#4DA3FF")),
+                PropertyFactory.circleOpacity(1.0f),
+                PropertyFactory.circleStrokeWidth(3.0f),
+                PropertyFactory.circleStrokeColor(Color.WHITE),
+                PropertyFactory.circleStrokeOpacity(1.0f)
+            )
+        }
     }
 
     fun setHeatJson(json: String) {

@@ -221,13 +221,20 @@ class TvAppState(
         override fun onCurrentLocation(lat: Double, lng: Double, timeMs: Long) {
             gpsCurrentLocation = lat to lng
             gpsCurrentFixTime = timeMs
-            mapController.setCurrentLocation(lat, lng)
+            gpsCurrentLocationStale = false
+            mapController.setCurrentLocation(lat, lng, stale = false)
         }
         override fun onTrackPointSaved() { scheduleGpsTrackReload() }
     })
     var gpsCurrentLocation by mutableStateOf<Pair<Double, Double>?>(null)
         private set
     var gpsCurrentFixTime by mutableStateOf(0L)
+        private set
+    /** 保留的上一次位置是否已经过时：地图标记变灰并标注“上次位置”。 */
+    var gpsCurrentLocationStale by mutableStateOf(false)
+        private set
+    /** 点击定位按钮后的等待状态：按钮显示进度并禁用，避免重复请求。 */
+    var locateInProgress by mutableStateOf(false)
         private set
     var geofenceMode by mutableStateOf(false)
         private set
@@ -247,6 +254,8 @@ class TvAppState(
     private var messageJob: Job? = null
     private val locationHandler = Handler(Looper.getMainLooper())
     private var locateRequestId = 0
+    private var locateSearchHintJob: Job? = null
+    private var locateCancellation: CancellationSignal? = null
     private var gpsStartRequestElapsedMs = 0L
     private var foregroundReframeRequestId = 0
     private var pendingForegroundLocation: Pair<Double, Double>? = null
@@ -654,6 +663,7 @@ class TvAppState(
             onPermissionRequired()
             return
         }
+        if (locateInProgress) return
         val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         val provider = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && manager.allProviders.contains(LocationManager.FUSED_PROVIDER)) {
             LocationManager.FUSED_PROVIDER
@@ -661,41 +671,74 @@ class TvAppState(
         foregroundReframeRequestId++
         val requestId = ++locateRequestId
         var completed = false
-        fun accept(location: Location, focus: Boolean) {
-            if (requestId != locateRequestId || !location.latitude.isFinite() || !location.longitude.isFinite()) return
+        locateSearchHintJob?.cancel()
+        locateSearchHintJob = null
+        locateCancellation = null
+        locateInProgress = true
+        locateSearchHintJob = scope.launch {
+            delay(LOCATE_SLOW_HINT_MS)
+            if (locateInProgress && requestId == locateRequestId && !completed) {
+                showMessage("正在搜索 GPS 信号…", 4200)
+            }
+        }
+        fun finishLocateUi() {
+            locateSearchHintJob?.cancel()
+            locateSearchHintJob = null
+            locateCancellation = null
+            locateInProgress = false
+        }
+        fun accept(location: Location) {
+            if (requestId != locateRequestId || completed) return
+            if (!location.latitude.isFinite() || !location.longitude.isFinite()) return
             completed = true
+            finishLocateUi()
             gpsCurrentLocation = location.latitude to location.longitude
             gpsCurrentFixTime = location.time
-            mapController.setCurrentLocation(location.latitude, location.longitude)
-            if (focus) mapController.focus(location.latitude, location.longitude, 16.0)
-            showMessage("当前位置 ${String.format(Locale.US, "%.6f, %.6f", location.latitude, location.longitude)}")
+            gpsCurrentLocationStale = false
+            mapController.setCurrentLocation(location.latitude, location.longitude, stale = false)
+            mapController.focus(location.latitude, location.longitude, STARTUP_DISTRICT_ZOOM)
+            showMessage("已定位", 2400)
         }
-        // An actually recent cached fix gives an immediate response while the fresh request runs.
+        fun fail(text: String) {
+            if (requestId != locateRequestId || completed) return
+            completed = true
+            finishLocateUi()
+            val last = gpsCurrentLocation
+            gpsCurrentLocationStale = last != null
+            if (last != null) mapController.setCurrentLocation(last.first, last.second, stale = true)
+            showMessage(text, 4200)
+        }
+        // 120 秒内的缓存定位可直接响应；更旧的缓存不直接采用，等待新定位并在失败后保留为“上次位置”。
         val cached = runCatching { manager.allProviders.mapNotNull { manager.getLastKnownLocation(it) }.maxByOrNull { it.time } }.getOrNull()
-        if (cached != null && System.currentTimeMillis() - cached.time in 0..120_000L) accept(cached, focus = true)
-        else showMessage("正在获取当前位置…")
+        if (cached != null && System.currentTimeMillis() - cached.time in 0..LOCATE_FRESH_CACHE_MS) {
+            accept(cached)
+            return
+        }
+        showMessage("正在定位…")
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching {
-                manager.getCurrentLocation(provider, CancellationSignal(), ContextCompat.getMainExecutor(context)) { location ->
-                    if (location != null) accept(location, focus = true)
-                    else if (!completed && requestId == locateRequestId) showMessage("暂时无法取得新定位，请检查 GPS 信号")
+                val signal = CancellationSignal()
+                locateCancellation = signal
+                manager.getCurrentLocation(provider, signal, ContextCompat.getMainExecutor(context)) { location ->
+                    if (location != null) accept(location)
+                    else fail("暂时无法取得新定位，请检查 GPS 信号")
                 }
-            }.onFailure { if (!completed) showMessage("无法取得当前位置：${it.message ?: "请检查定位服务"}") }
+            }.onFailure { fail("无法取得当前位置：${it.message ?: "请检查定位服务"}") }
         } else {
             @Suppress("DEPRECATION")
             runCatching {
                 lateinit var single: LocationListener
                 single = LocationListener { location ->
                     runCatching { manager.removeUpdates(single) }
-                    accept(location, focus = true)
+                    accept(location)
                 }
                 manager.requestLocationUpdates(provider, 0L, 0f, single, Looper.getMainLooper())
                 locationHandler.postDelayed({
                     runCatching { manager.removeUpdates(single) }
-                    if (!completed && requestId == locateRequestId) showMessage("暂时无法取得新定位，请检查 GPS 信号")
-                }, 20_000L)
-            }.onFailure { if (!completed) showMessage("无法取得当前位置：${it.message ?: "请检查定位服务"}") }
+                    fail("暂时无法取得新定位，请检查 GPS 信号")
+                }, LOCATE_REQUEST_TIMEOUT_MS)
+            }.onFailure { fail("无法取得当前位置：${it.message ?: "请检查定位服务"}") }
         }
     }
 
@@ -779,8 +822,12 @@ class TvAppState(
         if (timeMs > 0L) {
             gpsCurrentLocation = lat to lng
             gpsCurrentFixTime = timeMs
+            gpsCurrentLocationStale = false
+        } else {
+            if (gpsCurrentLocation == null) gpsCurrentLocation = lat to lng
+            gpsCurrentLocationStale = true
         }
-        mapController.setCurrentLocation(lat, lng)
+        mapController.setCurrentLocation(lat, lng, stale = timeMs <= 0L)
         if (!reframe) return
         pendingForegroundLocation = lat to lng
         if (!initialLoading) {
@@ -2342,6 +2389,9 @@ class TvAppState(
         private const val PLAYBACK_TICK_MS = 40L
         private const val RUN_GAP_MS = 60L
         private const val FOLLOW_COOLDOWN_MS = 950L
+        private const val LOCATE_FRESH_CACHE_MS = 120_000L
+        private const val LOCATE_SLOW_HINT_MS = 8_000L
+        private const val LOCATE_REQUEST_TIMEOUT_MS = 30_000L
         private val dtFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US)
         fun formatDateTime(time: Long?): String {
             if (time == null) return ""
