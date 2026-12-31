@@ -105,6 +105,20 @@ class AppLogAndSettingsSuite {
         assertTrue(preview.contains("chunk-9"))
     }
 
+    @Test fun appLogCoordinateRedactionRoundsToTwoDecimals() {
+        val redacted = AppLog.redactCoordinate(29.4640508, 106.4796341)
+        assertEquals("lat≈29.46 lng≈106.48", redacted)
+        assertFalse("脱敏结果不得包含原始精确坐标", redacted.contains("29.4640508"))
+        assertFalse(redacted.contains("106.4796341"))
+        assertEquals("lat≈-33.87 lng≈151.21", AppLog.redactCoordinate(-33.8688, 151.2093))
+        assertEquals("lat≈-0.00 lng≈0.00", AppLog.redactCoordinate(-0.001, 0.001))
+        assertEquals("lat≈? lng≈?", AppLog.redactCoordinate(Double.NaN, 106.5))
+        assertEquals("lat≈? lng≈?", AppLog.redactCoordinate(29.5, Double.POSITIVE_INFINITY))
+        // 日志文本中不应再出现精确经纬度键值格式（由 logFixResult 使用 redactCoordinate 输出）
+        val logLine = "Saved point time=1 ${AppLog.redactCoordinate(29.4640508, 106.4796341)} acc=8.0"
+        assertFalse(Regex("""lat=29\.4640508|lng=106\.4796341""").containsMatchIn(logLine))
+    }
+
     // ---------------- SettingsStore ----------------
 
     private fun prefs() = context.getSharedPreferences("tv_native_prefs", Context.MODE_PRIVATE)

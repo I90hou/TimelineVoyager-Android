@@ -71,6 +71,15 @@ object AppLog {
     fun w(tag: String, message: String, t: Throwable? = null) = writeInternal("WARN", tag, message, t)
     fun e(tag: String, message: String, t: Throwable? = null) = writeInternal("ERROR", tag, message, t)
 
+    /**
+     * 诊断日志坐标脱敏：经纬度圆整到 2 位小数（约 1 km 网格），保留排障所需的区域级信息，
+     * 避免用户复制/导出诊断日志时带出精确轨迹点。
+     */
+    fun redactCoordinate(lat: Double, lng: Double): String {
+        if (!lat.isFinite() || !lng.isFinite()) return "lat≈? lng≈?"
+        return String.format(Locale.US, "lat≈%.2f lng≈%.2f", lat, lng)
+    }
+
     fun exportFileName(): String =
         "TimeTrek-logs-${exportFmt.format(LocalDateTime.now())}.txt"
 
