@@ -32,21 +32,30 @@ object GeoJsonBuilder {
     /**
      * 轨迹折线 GeoJSON。
      *
-     * 所有轨迹均按当前速度区间着色：优先使用保存的 GPS 速度（Doppler，m/s），缺失时用相邻位移/时间兜底。
-     * 相邻两点速度均值先做 3 段滑动平滑，再归入区间及区间内 3 档渐变；同色连续段合并成一条 LineString，
-     * 使 MapLibre 直接用 `["get", "color"]` 渲染，同时用平滑压住速度抖动带来的要素膨胀。
+     * 仅当 [speedColor] 为 true（按天查看）时才按当前速度区间着色：优先使用保存的 GPS 速度（Doppler，m/s），
+     * 缺失时用相邻位移/时间兜底。相邻两点速度均值先做 3 段滑动平滑，再归入区间及区间内 3 档渐变；
+     * 同色连续段合并成一条 LineString，使 MapLibre 直接用 `["get", "color"]` 渲染，同时用平滑压住速度抖动带来的要素膨胀。
+     * 其他时间维度保持统一的基础轨迹色，不按速度拆分要素。
      */
     fun runsJson(
         runs: List<List<TrackPoint>>,
-        zones: List<SpeedZone> = emptyList()
+        zones: List<SpeedZone> = emptyList(),
+        speedColor: Boolean = false
     ): String {
         if (runs.isEmpty()) return EMPTY
-        val safeZones = zones.takeIf { it.isNotEmpty() && SamplingZones.validate(it).isEmpty() } ?: emptyList()
+        val safeZones = if (speedColor) {
+            zones.takeIf { it.isNotEmpty() && SamplingZones.validate(it).isEmpty() } ?: emptyList()
+        } else emptyList()
         val sb = StringBuilder(runs.size * 1024 + 64)
         sb.append("{\"type\":\"FeatureCollection\",\"features\":[")
         var firstFeature = true
         for (run in runs) {
             if (run.size < 2) continue
+            if (safeZones.isEmpty()) {
+                appendFeature(sb, firstFeature, run, 0, run.lastIndex, SpeedTrackColors.BASE)
+                firstFeature = false
+                continue
+            }
             val segCount = run.size - 1
             val speeds = DoubleArray(segCount)
             for (i in 0 until segCount) {

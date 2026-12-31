@@ -29,15 +29,15 @@ class SpeedTrackGeoJsonTest {
         return (0 until arr.length()).map { arr.getJSONObject(it).getJSONObject("properties").getString("color") }
     }
 
-    @Test fun allRunsAreColoredAndSameColorSegmentsAreMerged() {
-        // 历史时间同样着色，不再只限今日
+    @Test fun dayViewRunsAreColoredAndSameColorSegmentsAreMerged() {
+        // 仅在按天查看时开启速度着色，同色连续段合并为一条 LineString
         val sameRun = listOf(
             p(29.0, 100_000, 20.0),
             p(29.001, 110_000, 20.0),
             p(29.002, 120_000, 20.0),
             p(29.003, 130_000, 20.0)
         )
-        val sameJson = GeoJsonBuilder.runsJson(listOf(sameRun), zones)
+        val sameJson = GeoJsonBuilder.runsJson(listOf(sameRun), zones, speedColor = true)
         val sameFeatures = JSONObject(sameJson).getJSONArray("features")
         assertEquals(1, sameFeatures.length())
         assertEquals(
@@ -53,7 +53,7 @@ class SpeedTrackGeoJsonTest {
             p(29.003, 130_000, 20.0),
             p(29.004, 140_000, 20.0)
         )
-        val colors = featureColors(GeoJsonBuilder.runsJson(listOf(mixed), zones))
+        val colors = featureColors(GeoJsonBuilder.runsJson(listOf(mixed), zones, speedColor = true))
         assertTrue(colors.size >= 2)
         assertTrue(colors.distinct().size >= 2)
     }
@@ -71,9 +71,28 @@ class SpeedTrackGeoJsonTest {
             TrackPoint(lat = 29.0, lng = 106.5, time = 100_000),
             TrackPoint(lat = 29.001, lng = 106.5, time = 110_000)
         )
-        val derived = featureColors(GeoJsonBuilder.runsJson(listOf(run), zones)).single()
+        val derived = featureColors(GeoJsonBuilder.runsJson(listOf(run), zones, speedColor = true)).single()
         assertEquals(SpeedTrackColors.colorForSpeed(zones, 40.0), derived)
-        assertEquals(listOf(SpeedTrackColors.BASE), featureColors(GeoJsonBuilder.runsJson(listOf(run), emptyList())))
-        assertFalse(GeoJsonBuilder.runsJson(emptyList(), zones).contains("LineString"))
+        assertEquals(
+            listOf(SpeedTrackColors.BASE),
+            featureColors(GeoJsonBuilder.runsJson(listOf(run), emptyList(), speedColor = true))
+        )
+        assertFalse(GeoJsonBuilder.runsJson(emptyList(), zones, speedColor = true).contains("LineString"))
+    }
+
+    @Test fun nonDayDimensionsKeepBaseColorAndSingleFeaturePerRun() {
+        val mixed = listOf(
+            p(29.0, 100_000, 0.0),
+            p(29.001, 110_000, 0.0),
+            p(29.002, 120_000, 20.0),
+            p(29.003, 130_000, 20.0),
+            p(29.004, 140_000, 20.0)
+        )
+        // 默认 speedColor=false 等价于年度 / 月度 / 全部年份：不按速度拆分，统一基础色
+        val json = GeoJsonBuilder.runsJson(listOf(mixed), zones)
+        val features = JSONObject(json).getJSONArray("features")
+        assertEquals(1, features.length())
+        assertEquals(SpeedTrackColors.BASE, featureColors(json).single())
+        assertEquals(5, features.getJSONObject(0).getJSONObject("geometry").getJSONArray("coordinates").length())
     }
 }

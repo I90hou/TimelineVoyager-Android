@@ -483,7 +483,8 @@ class TvAppState(
                 }
                 val tracksDeferred = async(Dispatchers.Default) {
                     val runs = LineRules.buildRuns(filtered, currentRule, 30000)
-                    GeoJsonBuilder.runsJson(runs, currentZones)
+                    // 仅按天查看时按速度着色；年度 / 月度 / 全部年份保持统一基础轨迹色
+                    GeoJsonBuilder.runsJson(runs, currentZones, speedColor = selection is TimeSelection.Day)
                 }
                 val dotsDeferred = async(Dispatchers.Default) {
                     // 离散点：照片 EXIF 定位点、手动到访点（无论是否有时间）以及无时间戳的点；永不连线只显示点位
