@@ -276,6 +276,15 @@ object TvStrings {
             action + " failed (HTTP " + m.groupValues[2] + ")" + m.groupValues[3]
         },
         Regex("^(\\d{4}) 年$") to { m -> m.groupValues[1] },
+        Regex("^已导出到所选文件夹：(.+)$") to { m -> "Exported to selected folder: ${translateEnglish(m.groupValues[1])}" },
+        Regex("^位置数据导出失败：(.+)$") to { m -> "Location data export failed: ${translateEnglish(m.groupValues[1])}" },
+        Regex("^位置数据已导出（(.+)），但配置数据导出失败：(.+)$") to { m ->
+            "Location data exported (${m.groupValues[1]}), but config data export failed: ${translateEnglish(m.groupValues[2])}"
+        },
+        Regex("^导出失败：(.+)$") to { m -> "Export failed: ${translateEnglish(m.groupValues[1])}" },
+        Regex("^后台自动备份：(.+)$") to { m -> "Background auto-backup: ${translateEnglish(m.groupValues[1])}" },
+        Regex("^后台自动备份完成：(\\d+) 条$") to { m -> "Background auto-backup complete: ${m.groupValues[1]} points" },
+        Regex("^后台自动备份未完成：(.+)$") to { m -> "Background auto-backup incomplete: ${translateEnglish(m.groupValues[1])}" },
         Regex("^(\\d{1,2})月$") to { m ->
             val mo = m.groupValues[1].toInt().coerceIn(1, 12)
             MONTHS[mo - 1]

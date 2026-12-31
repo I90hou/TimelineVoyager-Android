@@ -201,10 +201,6 @@ class TvAppState(
     var localIoVersion by mutableStateOf(0)
         private set
 
-    // 全量导入遇到空快照时等待用户确认（不自动清空本地数据）
-    var emptyFolderSnapshotPending by mutableStateOf(false)
-        private set
-
     // 界面
     var initialLoading by mutableStateOf(true)
         private set
@@ -455,11 +451,7 @@ class TvAppState(
 
     fun onLocalTaskDone(direction: String, ok: Boolean, changed: Boolean, count: Int, message: String) {
         reloadFromDisk()
-        val isImport = direction == WorkScheduler.DIRECTION_IMPORT
         when {
-            isImport && ok && changed -> showMessage("后台自动导入完成：新增 $count 条", 3600)
-            isImport && ok -> showMessage(message.ifBlank { "后台自动导入：没有新增数据" }, 3400)
-            isImport -> showMessage("后台自动导入未完成：${message.ifBlank { "未知错误" }}", 4400)
             ok && message.isNotBlank() -> showMessage("后台自动备份：$message", 3600)
             ok -> showMessage("后台自动备份完成：$count 条", 3600)
             else -> showMessage("后台自动备份未完成：${message.ifBlank { "未知错误" }}", 4400)
@@ -1609,10 +1601,42 @@ class TvAppState(
         }
     }
 
-    fun setImportBackend(backend: String) {
-        settings.localImportBackend = backend
-        WorkScheduler.reschedule(context)
-        localIoVersion++
+    /** 手动导出：位置数据与配置数据都选时，只选一个文件夹，同文件夹写入两个独立文件。 */
+    fun exportBothToFolder(uri: Uri, format: String, stamp: String, flags: Int = 0) {
+        if (busyText != null) {
+            showMessage("当前有任务正在进行，请稍候", 2200)
+            return
+        }
+        scope.launch {
+            busyText = "正在导出位置与配置数据…"
+            try {
+                runCatching {
+                    val take = flags and (
+                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        )
+                    val mode = if (take != 0) take else (
+                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        )
+                    context.contentResolver.takePersistableUriPermission(uri, mode)
+                }
+                val result = withContext(Dispatchers.IO) {
+                    LocalAutoSync.exportManualToFolder(context, repo, uri, format, stamp)
+                }
+                localIoVersion++
+                showMessage(
+                    if (result.ok) result.message else "导出失败：${result.message}",
+                    if (result.ok) 4600 else 4800
+                )
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                AppLog.e("Export", "同文件夹导出失败", t)
+                showMessage("导出失败：${t.message ?: "未知错误"}", 4600)
+            } finally {
+                busyText = null
+            }
+        }
     }
 
     fun setExportBackend(backend: String) {
@@ -1624,23 +1648,24 @@ class TvAppState(
     /** 保存 WebDAV 服务器与凭据（仅本机 SharedPreferences）；URL 改变时清空旧目录选择。 */
     fun saveWebDavConfig(url: String, username: String, password: String) {
         val cleanUrl = url.trim()
-        val changedUrl = settings.webDavUrl != cleanUrl
+        val changed = settings.webDavUrl != cleanUrl ||
+            settings.webDavUsername != username ||
+            settings.webDavPassword != password
         settings.webDavUrl = cleanUrl
         settings.webDavUsername = username
         settings.webDavPassword = password
-        if (changedUrl) {
-            settings.webDavImportFolderPath = ""
+        if (changed) {
             settings.webDavExportFolderPath = ""
+            settings.webDavStatus = "unknown"
         }
         WorkScheduler.reschedule(context)
         localIoVersion++
     }
 
-    fun setWebDavScheduleFolder(direction: String, path: String) {
+    fun setWebDavExportFolder(path: String) {
         val clean = path.trim().ifBlank { "/" }.let { if (it.startsWith("/")) it else "/$it" }
             .replace(Regex("/+"), "/").trimEnd('/').ifBlank { "/" }
-        if (direction == WorkScheduler.DIRECTION_IMPORT) settings.webDavImportFolderPath = clean
-        else settings.webDavExportFolderPath = clean
+        settings.webDavExportFolderPath = clean
         WorkScheduler.reschedule(context)
         localIoVersion++
         showMessage("已选择云端目录：$clean", 2800)
@@ -1663,13 +1688,9 @@ class TvAppState(
             } finally {
                 busyText = null
             }
-            if (error == null) {
-                showMessage("WebDAV 连接成功", 3000)
-                onDone?.invoke(null)
-            } else {
-                showMessage("WebDAV 连接失败：$error", 4500)
-                onDone?.invoke(error)
-            }
+            settings.webDavStatus = if (error == null) "connected" else "disconnected"
+            localIoVersion++
+            onDone?.invoke(error)
         }
     }
 
@@ -1684,41 +1705,6 @@ class TvAppState(
             }
             onDone(result)
         }
-    }
-
-    fun bindLocalImportFolder(uri: Uri, flags: Int) {
-        val take = flags and (android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-        val granted = runCatching {
-            context.contentResolver.takePersistableUriPermission(
-                uri,
-                if (take != 0) take else android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
-        }.onFailure { AppLog.w("LocalImport", "无法保存导入文件夹长期读取权限", it) }.isSuccess
-        if (!granted) {
-            showMessage("无法保存文件夹长期访问权限，请重新选择并允许授权", 4500)
-            return
-        }
-        val folderName = LocalAutoSync.folderName(context, uri).ifBlank { "导入文件夹" }
-        val changedFolder = settings.localImportFolderUri != uri.toString()
-        settings.localImportFolderUri = uri.toString()
-        settings.localImportFolderName = folderName
-        if (changedFolder) {
-            settings.localImportLastFile = ""
-            settings.localImportProcessed = "{}"
-            settings.localImportSnapshotSha = ""
-        }
-        WorkScheduler.reschedule(context)
-        localIoVersion++
-        showMessage("已选择导入文件夹：$folderName", 2800)
-    }
-
-    fun setLocalImportMode(mode: String) {
-        settings.localImportMode = if (mode == LocalAutoSync.IMPORT_MODE_INCREMENTAL) {
-            LocalAutoSync.IMPORT_MODE_INCREMENTAL
-        } else {
-            LocalAutoSync.IMPORT_MODE_FULL
-        }
-        localIoVersion++
     }
 
     fun bindLocalExportFolder(uri: Uri, flags: Int) {
@@ -1749,79 +1735,21 @@ class TvAppState(
         localIoVersion++
     }
 
-    fun dismissEmptyFolderSnapshot() {
-        emptyFolderSnapshotPending = false
-    }
-
     fun saveLocalPlan(
-        importFreq: String, importTime: String, importWeekday: Int, importMonthDay: Int,
         exportFreq: String, exportTime: String, exportWeekday: Int, exportMonthDay: Int
     ) {
-        settings.localImportFreq = importFreq
-        settings.localImportTime = WorkScheduler.formatTime(importTime)
-        settings.localImportWeekday = importWeekday
-        settings.localImportMonthDay = importMonthDay
         settings.localExportFreq = exportFreq
         settings.localExportTime = WorkScheduler.formatTime(exportTime)
         settings.localExportWeekday = exportWeekday
         settings.localExportMonthDay = exportMonthDay
         WorkScheduler.reschedule(context)
+        val next = WorkScheduler.nextTrigger(settings)
+        settings.localExportPlannedAt = if (exportFreq != "off" && next > 0L) next else 0L
         localIoVersion++
         AppLog.i(
             "LocalPlan",
-            "保存本地定时计划 import=$importFreq/${settings.localImportTime} " +
-                "export=$exportFreq/${settings.localExportTime} format=${settings.localExportFormat}/${settings.localExportMode}"
+            "保存定时导出计划 export=$exportFreq/${settings.localExportTime} format=${settings.localExportFormat}/${settings.localExportMode}"
         )
-    }
-
-    fun localImportNow(allowEmptySnapshot: Boolean = false) {
-        if (busyText != null) {
-            showMessage("当前有任务正在进行，请稍候", 2200)
-            return
-        }
-        emptyFolderSnapshotPending = false
-        val backend = settings.localImportBackend
-        scope.launch {
-            busyText = if (backend == "webdav") "正在从 WebDAV 导入…" else "正在导入本地文件夹…"
-            val plannedAt = System.currentTimeMillis()
-            settings.localImportPlannedAt = plannedAt
-            try {
-                val result = withContext(Dispatchers.IO) {
-                    LocalAutoSync.importNow(context, repo, allowEmptySnapshot)
-                }
-                when {
-                    result.result == LocalAutoSync.RESULT_EMPTY_SNAPSHOT -> {
-                        localIoVersion++
-                        emptyFolderSnapshotPending = true
-                        showMessage(result.message, 4600)
-                    }
-                    result.ok -> {
-                        if (result.changed) {
-                            val loaded = withContext(Dispatchers.IO) { repo.loadAll() }
-                            val years = withContext(Dispatchers.IO) { repo.years() }
-                            allPoints = loaded
-                            dataVersion++
-                            yearOptions = years
-                            timeSelection = TimeSelection.All
-                            stopPlayback()
-                            computeAndRender(fit = true)
-                        }
-                        localIoVersion++
-                        showMessage(result.message, 3800)
-                    }
-                    else -> {
-                        localIoVersion++
-                        showMessage(if (backend == "webdav") "WebDAV 导入失败：${result.message}" else "本地导入失败：${result.message}", 4500)
-                    }
-                }
-            } catch (t: Throwable) {
-                if (t is CancellationException) throw t
-                AppLog.e("LocalImport", "本地导入流程失败", t)
-                showMessage(if (backend == "webdav") "WebDAV 导入失败：${t.message ?: "未知错误"}" else "本地导入失败：${t.message ?: "未知错误"}", 4500)
-            } finally {
-                busyText = null
-            }
-        }
     }
 
     fun localExportNow() {
@@ -1836,6 +1764,10 @@ class TvAppState(
             settings.localExportPlannedAt = plannedAt
             try {
                 val result = withContext(Dispatchers.IO) { LocalAutoSync.exportNow(context, repo) }
+                if (settings.localExportFreq != "off") {
+                    val next = WorkScheduler.nextTrigger(settings)
+                    if (next > 0L) settings.localExportPlannedAt = next
+                }
                 localIoVersion++
                 showMessage(if (result.ok) result.message else if (backend == "webdav") "WebDAV 导出失败：${result.message}" else "本地导出失败：${result.message}", if (result.ok) 3600 else 4500)
             } catch (t: Throwable) {

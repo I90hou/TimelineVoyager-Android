@@ -11,7 +11,7 @@ import com.timelinevoyager.app.data.PointRepository
 import com.timelinevoyager.app.diagnostics.AppLog
 
 /**
- * 本地定时导入/导出执行器。
+ * 本地定时导出执行器（导入计划已移除）。
  * 成功或“无变化”后安排下一次；可重试失败采用 WorkManager 指数退避重试（最多 2 次），
  * 不可重试或重试耗尽后记录失败原因并继续安排下一次，避免任务链中断或重复注册。
  */
@@ -23,8 +23,8 @@ class LocalTaskWorker(appContext: Context, params: WorkerParameters) : Worker(ap
             return Result.failure()
         }
         val direction = inputData.getString(WorkScheduler.KEY_DIRECTION)
-        if (direction != WorkScheduler.DIRECTION_IMPORT && direction != WorkScheduler.DIRECTION_EXPORT) {
-            AppLog.w("LocalWork", "后台任务缺少有效方向参数，结束")
+        if (direction != WorkScheduler.DIRECTION_EXPORT) {
+            AppLog.w("LocalWork", "后台任务不是导出方向（旧版导入计划已移除），结束")
             return Result.failure()
         }
         val ctx = applicationContext
@@ -33,16 +33,14 @@ class LocalTaskWorker(appContext: Context, params: WorkerParameters) : Worker(ap
         val scheduledAt = inputData.getLong(WorkScheduler.KEY_SCHEDULED_AT, 0L)
             .takeIf { it > 0L } ?: System.currentTimeMillis()
         // 记录本次执行对应的计划时间，之后 LocalAutoSync 再写入实际开始/完成时间
-        if (direction == WorkScheduler.DIRECTION_IMPORT) s.localImportPlannedAt = scheduledAt
-        else s.localExportPlannedAt = scheduledAt
+        s.localExportPlannedAt = scheduledAt
         AppLog.i(
             "LocalWork",
             "后台任务开始 direction=$direction attempt=$runAttemptCount " +
                 "planned=$scheduledAt actualStart=${System.currentTimeMillis()}"
         )
         val result = try {
-            if (direction == WorkScheduler.DIRECTION_IMPORT) LocalAutoSync.importNow(ctx, repo)
-            else LocalAutoSync.exportNow(ctx, repo)
+            LocalAutoSync.exportNow(ctx, repo)
         } catch (t: Throwable) {
             AppLog.w("LocalWork", "后台任务异常", t)
             LocalTaskResult(false, false, 0, LocalAutoSync.RESULT_FAILED, t.message ?: "未知错误")
@@ -52,13 +50,12 @@ class LocalTaskWorker(appContext: Context, params: WorkerParameters) : Worker(ap
             return Result.failure()
         }
         if (result.ok) {
+            WorkScheduler.enqueueNext(ctx)
             notifyDone(ctx, direction, result)
-            WorkScheduler.enqueueNext(ctx, direction)
             return Result.success()
         }
         // 失败但尚未耗尽重试时不通知 UI 最终失败，避免重试期间错误显示失败状态
         val retryable = result.result != LocalAutoSync.RESULT_EMPTY_SNAPSHOT &&
-            !result.message.contains("尚未选择导入文件夹") &&
             !result.message.contains("尚未选择导出文件夹") &&
             !result.message.contains("尚未配置 WebDAV") &&
             !result.message.contains("尚未选择 WebDAV") &&
@@ -72,8 +69,8 @@ class LocalTaskWorker(appContext: Context, params: WorkerParameters) : Worker(ap
             return Result.retry()
         }
         AppLog.w("LocalWork", "后台任务最终失败 direction=$direction message=${result.message}")
+        WorkScheduler.enqueueNext(ctx)
         notifyDone(ctx, direction, result)
-        WorkScheduler.enqueueNext(ctx, direction)
         return Result.success()
     }
 

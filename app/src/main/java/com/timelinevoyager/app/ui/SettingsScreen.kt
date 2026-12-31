@@ -582,63 +582,60 @@ private fun ImportExportPage(state: TvAppState, onBack: () -> Unit) {
             state.inspectBackupUri(uri) { inspection -> restoreCandidate = uri to inspection }
         }
     }
+
+    var manualIncludeLocations by remember { mutableStateOf(true) }
+    var manualIncludeConfig by remember { mutableStateOf(false) }
+    var manualFormat by remember { mutableStateOf(ExportFormat.JSON) }
     var pendingManual by remember { mutableStateOf<PendingExport?>(null) }
-    var pendingConfigPick by remember { mutableStateOf<String?>(null) }
+    var pendingFolderStamp by remember { mutableStateOf<String?>(null) }
+
+    // 单文件导出（只选位置数据或只选配置数据时）
     val manualPicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val pending = pendingManual
         pendingManual = null
         if (result.resultCode == Activity.RESULT_OK && result.data?.data != null && pending != null) {
             val uri = result.data!!.data!!
-            when (pending.kind) {
-                "config" -> state.exportConfigTo(uri)
-                else -> state.exportTo(uri, pending.format, pending.mode) { ok ->
-                    if (ok && pending.thenConfig) pendingConfigPick = pending.stamp
-                }
-            }
+            if (pending.kind == "config") state.exportConfigTo(uri)
+            else state.exportTo(uri, pending.format, pending.mode)
         }
     }
-    LaunchedEffect(pendingConfigPick) {
-        val stamp = pendingConfigPick ?: return@LaunchedEffect
-        pendingConfigPick = null
-        pendingManual = PendingExport("json", ExportFormat.MODE_FULL, "config", false, stamp)
-        manualPicker.launch(exportIntent("json", "config", stamp))
+    // 两项都选：只选择一个文件夹，在同一个文件夹中写入位置文件与配置文件
+    val manualFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val stamp = pendingFolderStamp
+        pendingFolderStamp = null
+        if (result.resultCode == Activity.RESULT_OK && result.data?.data != null && stamp != null) {
+            state.exportBothToFolder(result.data!!.data!!, manualFormat, stamp, result.data?.flags ?: 0)
+        }
     }
-    val importFolderUri = remember(version) { state.settings.localImportFolderUri }
+
     val exportFolderUri = remember(version) { state.settings.localExportFolderUri }
-    val importFolderName = remember(version) {
-        state.settings.localImportFolderName.ifBlank { if (importFolderUri.isBlank()) "未选择" else "已选择" }
-    }
     val exportFolderName = remember(version) {
         state.settings.localExportFolderName.ifBlank { if (exportFolderUri.isBlank()) "未选择" else "已选择" }
     }
-    val importBackend = remember(version) { state.settings.localImportBackend }
     val exportBackend = remember(version) { state.settings.localExportBackend }
     val savedWebDavUrl = remember(version) { state.settings.webDavUrl }
-    val remoteImportPath = remember(version) { state.settings.webDavImportFolderPath }
     val remoteExportPath = remember(version) { state.settings.webDavExportFolderPath }
-    val lastImportedFile = remember(version) { state.settings.localImportLastFile.ifBlank { "—" } }
+    val webDavStatus = remember(version) { state.settings.webDavStatus }
 
-    var manualIncludeLocations by remember { mutableStateOf(true) }
-    var manualIncludeConfig by remember { mutableStateOf(false) }
     // 输入草稿不随 localIoVersion 重置：保存 WebDAV 配置或切换来源时不会丢掉尚未保存的计划时间等输入
     var webDavUrl by remember { mutableStateOf(state.settings.webDavUrl) }
     var webDavUser by remember { mutableStateOf(state.settings.webDavUsername) }
     var webDavPass by remember { mutableStateOf(state.settings.webDavPassword) }
 
-    // WebDAV 目录选择弹窗
-    var pickerDirection by remember { mutableStateOf<String?>(null) }
+    // WebDAV 云端导出目录选择弹窗
+    var pickerOpen by remember { mutableStateOf(false) }
     var pickerPath by remember { mutableStateOf("/") }
     var pickerEntries by remember { mutableStateOf<List<WebDavEntry>>(emptyList()) }
     var pickerLoading by remember { mutableStateOf(false) }
     var pickerError by remember { mutableStateOf<String?>(null) }
     var pickerReload by remember { mutableStateOf(0) }
-    LaunchedEffect(pickerDirection, pickerPath, pickerReload) {
-        val direction = pickerDirection ?: return@LaunchedEffect
+    LaunchedEffect(pickerOpen, pickerPath, pickerReload) {
+        if (!pickerOpen) return@LaunchedEffect
         val requestedPath = pickerPath
         pickerLoading = true
         pickerError = null
         state.listWebDavEntries(requestedPath) { result ->
-            if (pickerDirection != direction || pickerPath != requestedPath) return@listWebDavEntries
+            if (!pickerOpen || pickerPath != requestedPath) return@listWebDavEntries
             pickerLoading = false
             result.onSuccess { entries ->
                 pickerEntries = entries.filter { it.isDirectory }.sortedBy { it.name.lowercase(Locale.ROOT) }
@@ -649,16 +646,6 @@ private fun ImportExportPage(state: TvAppState, onBack: () -> Unit) {
         }
     }
 
-    var importFreq by remember { mutableStateOf(state.settings.localImportFreq) }
-    var importTime by remember { mutableStateOf(WorkScheduler.formatTime(state.settings.localImportTime)) }
-    var importWeekday by remember { mutableStateOf(state.settings.localImportWeekday) }
-    var importMonthDay by remember { mutableStateOf(state.settings.localImportMonthDay.coerceIn(1, 28).toString()) }
-    var importMode by remember {
-        mutableStateOf(
-            if (state.settings.localImportMode == LocalAutoSync.IMPORT_MODE_INCREMENTAL) LocalAutoSync.IMPORT_MODE_INCREMENTAL
-            else LocalAutoSync.IMPORT_MODE_FULL
-        )
-    }
     var exportFreq by remember { mutableStateOf(state.settings.localExportFreq) }
     var exportTime by remember { mutableStateOf(WorkScheduler.formatTime(state.settings.localExportTime)) }
     var exportWeekday by remember { mutableStateOf(state.settings.localExportWeekday) }
@@ -666,20 +653,12 @@ private fun ImportExportPage(state: TvAppState, onBack: () -> Unit) {
     var exportFormat by remember {
         mutableStateOf(state.settings.localExportFormat.takeIf { it in ExportFormat.ALL } ?: ExportFormat.JSON)
     }
-    var manualFormat by remember { mutableStateOf(ExportFormat.JSON) }
 
     val weekOptions = listOf(
         Calendar.MONDAY to "周一", Calendar.TUESDAY to "周二", Calendar.WEDNESDAY to "周三",
         Calendar.THURSDAY to "周四", Calendar.FRIDAY to "周五", Calendar.SATURDAY to "周六", Calendar.SUNDAY to "周日"
     )
 
-    val importFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val data = result.data
-            val uri = data?.data
-            if (uri != null) state.bindLocalImportFolder(uri, data.flags)
-        }
-    }
     val exportFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             val data = result.data
@@ -699,17 +678,45 @@ private fun ImportExportPage(state: TvAppState, onBack: () -> Unit) {
             return
         }
         val stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmm", Locale.US).format(LocalDateTime.now())
-        if (manualIncludeLocations) {
-            pendingManual = PendingExport(manualFormat, ExportFormat.MODE_FULL, "location", manualIncludeConfig, stamp)
-            manualPicker.launch(exportIntent(manualFormat, "location", stamp))
-        } else {
-            pendingManual = PendingExport("json", ExportFormat.MODE_FULL, "config", false, stamp)
-            manualPicker.launch(exportIntent("json", "config", stamp))
+        when {
+            manualIncludeLocations && manualIncludeConfig -> {
+                pendingFolderStamp = stamp
+                manualFolderPicker.launch(folderPickerIntent())
+            }
+            manualIncludeLocations -> {
+                pendingManual = PendingExport(manualFormat, ExportFormat.MODE_FULL, "location", false, stamp)
+                manualPicker.launch(exportIntent(manualFormat, "location", stamp))
+            }
+            else -> {
+                pendingManual = PendingExport("json", ExportFormat.MODE_FULL, "config", false, stamp)
+                manualPicker.launch(exportIntent("json", "config", stamp))
+            }
+        }
+    }
+
+    val statusText: String
+    val statusColor: androidx.compose.ui.graphics.Color
+    when {
+        savedWebDavUrl.isBlank() -> {
+            statusText = "未配置"
+            statusColor = TvColors.text3
+        }
+        webDavStatus == "connected" -> {
+            statusText = "已连接"
+            statusColor = TvColors.success
+        }
+        webDavStatus == "disconnected" -> {
+            statusText = "已断开"
+            statusColor = TvColors.danger
+        }
+        else -> {
+            statusText = "未连接"
+            statusColor = TvColors.text3
         }
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().navigationBarsPadding()) {
-        PageHeader("导入导出", "格式导入 · 手动导出 · 定时导入导出", onBack)
+        PageHeader("导入导出", "格式导入 · 手动导出 · 定时导出", onBack)
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -759,14 +766,18 @@ private fun ImportExportPage(state: TvAppState, onBack: () -> Unit) {
                             color = TvColors.text3, fontSize = 11.5.sp, lineHeight = 16.sp
                         )
                     }
-                    if (manualIncludeConfig) {
+                    if (manualIncludeConfig && manualIncludeLocations) {
                         Text(
-                            "配置数据单独导出为 TimelineVoyager-config-时间.json，包含应用设置、轨迹规则、采样配置与地理围栏；不含位置记录和 WebDAV 密码。",
+                            "配置数据导出为 TimelineVoyager-config-时间.json，包含应用设置、轨迹规则、采样配置与地理围栏；不含位置记录和 WebDAV 密码。",
                             color = TvColors.text3, fontSize = 11.5.sp, lineHeight = 16.sp
                         )
                     }
                     Text(
-                        "位置数据文件名为 TimelineVoyager-location-时间，配置数据为 TimelineVoyager-config-时间；两项都选时依次选择两个保存位置。",
+                        if (manualIncludeLocations && manualIncludeConfig) {
+                            "位置数据文件名为 TimelineVoyager-location-时间，配置数据为 TimelineVoyager-config-时间；两项都选时只需选择一个文件夹，两份文件会一起保存在该文件夹内。"
+                        } else {
+                            "位置数据文件名为 TimelineVoyager-location-时间，配置数据为 TimelineVoyager-config-时间。"
+                        },
                         color = TvColors.text3, fontSize = 11.5.sp, lineHeight = 16.sp
                     )
                     Button(
@@ -779,7 +790,7 @@ private fun ImportExportPage(state: TvAppState, onBack: () -> Unit) {
                     ) {
                         Text(
                             when {
-                                manualIncludeLocations && manualIncludeConfig -> "依次保存位置与配置"
+                                manualIncludeLocations && manualIncludeConfig -> "选择文件夹并导出"
                                 manualIncludeLocations -> "选择位置并导出"
                                 else -> "选择位置并导出配置"
                             },
@@ -796,7 +807,7 @@ private fun ImportExportPage(state: TvAppState, onBack: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        "供定时导入计划与导出计划选择。支持 Nextcloud、坚果云及标准 WebDAV 服务；建议使用 HTTPS，HTTP 仅限可信局域网。",
+                        "供导出计划选择云端目录。支持 Nextcloud、坚果云及标准 WebDAV 服务；建议使用 HTTPS，HTTP 仅限可信局域网。",
                         color = TvColors.text3, fontSize = 11.5.sp, lineHeight = 16.sp
                     )
                     TvTextField(
@@ -814,20 +825,13 @@ private fun ImportExportPage(state: TvAppState, onBack: () -> Unit) {
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardType = KeyboardType.Password
                     )
-                    SyncInfoRow(
-                        "连接状态",
-                        if (savedWebDavUrl.isBlank()) "未配置" else savedWebDavUrl + if (state.settings.webDavUsername.isNotBlank()) " · ${state.settings.webDavUsername}" else ""
-                    )
+                    SyncInfoRow("连接状态", statusText, statusColor)
                     Button(
                         onClick = {
-                            if (webDavUrl.isBlank()) {
-                                state.showMessage("请先填写 WebDAV 服务器地址")
-                            } else {
-                                state.saveWebDavConfig(webDavUrl, webDavUser, webDavPass)
-                                state.testWebDavConnection { }
-                            }
+                            state.saveWebDavConfig(webDavUrl, webDavUser, webDavPass)
+                            state.testWebDavConnection { }
                         },
-                        enabled = state.busyText == null,
+                        enabled = state.busyText == null && webDavUrl.isNotBlank(),
                         shape = RoundedCornerShape(18.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = TvColors.surface2, contentColor = TvColors.text),
                         modifier = Modifier.fillMaxWidth().height(46.dp)
@@ -851,103 +855,8 @@ private fun ImportExportPage(state: TvAppState, onBack: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     ScheduleEditor(
-                        title = "导入计划",
-                        description = "定时从本地文件夹或 WebDAV 云端目录自动导入最新文件；默认关闭。",
-                        freq = importFreq, onFreq = { importFreq = it },
-                        time = importTime, onTime = { importTime = it },
-                        weekday = importWeekday, onWeekday = { importWeekday = it },
-                        monthDay = importMonthDay, onMonthDay = { importMonthDay = it },
-                        weekOptions = weekOptions
-                    )
-                    SectionLabel("导入来源")
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StyleChip("本地文件夹", importBackend == "local", Modifier.weight(1f)) {
-                            state.setImportBackend("local")
-                        }
-                        StyleChip("WebDAV 云端", importBackend == "webdav", Modifier.weight(1f)) {
-                            state.setImportBackend("webdav")
-                        }
-                    }
-                    SectionLabel("导入方式")
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StyleChip("全量", importMode == LocalAutoSync.IMPORT_MODE_FULL, Modifier.weight(1f)) {
-                            importMode = LocalAutoSync.IMPORT_MODE_FULL
-                            state.setLocalImportMode(LocalAutoSync.IMPORT_MODE_FULL)
-                        }
-                        StyleChip("增量", importMode == LocalAutoSync.IMPORT_MODE_INCREMENTAL, Modifier.weight(1f)) {
-                            importMode = LocalAutoSync.IMPORT_MODE_INCREMENTAL
-                            state.setLocalImportMode(LocalAutoSync.IMPORT_MODE_INCREMENTAL)
-                        }
-                    }
-                    Text(
-                        if (importMode == LocalAutoSync.IMPORT_MODE_INCREMENTAL) {
-                            "增量：逐个处理尚未导入的文件并追加新点，不删除本地已有数据。"
-                        } else {
-                            "全量：只读取所选位置中最新修改的一份文件并整体替换本地数据。"
-                        },
-                        color = TvColors.text3, fontSize = 11.5.sp, lineHeight = 16.sp
-                    )
-                    if (importBackend == "webdav") {
-                        SyncInfoRow("WebDAV 服务器", savedWebDavUrl.ifBlank { "未配置" })
-                        SyncInfoRow("当前云端导入目录", if (remoteImportPath.isBlank()) "未选择" else remoteImportPath)
-                    } else {
-                        SyncInfoRow("当前本地导入文件夹", importFolderName)
-                    }
-                    SyncInfoRow("最近导入文件", lastImportedFile)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (importBackend == "webdav") {
-                            Button(
-                                onClick = {
-                                    if (webDavUrl.isBlank()) {
-                                        state.showMessage("请先在上方填写 WebDAV 服务器地址")
-                                    } else {
-                                        val sameUrl = webDavUrl.trim() == savedWebDavUrl
-                                        state.saveWebDavConfig(webDavUrl, webDavUser, webDavPass)
-                                        pickerEntries = emptyList()
-                                        pickerError = null
-                                        pickerPath = if (sameUrl) remoteImportPath.ifBlank { "/" } else "/"
-                                        pickerDirection = WorkScheduler.DIRECTION_IMPORT
-                                    }
-                                },
-                                shape = RoundedCornerShape(18.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = TvColors.surface2, contentColor = TvColors.text),
-                                modifier = Modifier.weight(1f).height(46.dp)
-                            ) { Text("选择云端目录", fontSize = 13.sp, fontWeight = FontWeight.Medium) }
-                        } else {
-                            Button(
-                                onClick = { importFolderPicker.launch(folderPickerIntent()) },
-                                shape = RoundedCornerShape(18.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = TvColors.surface2, contentColor = TvColors.text),
-                                modifier = Modifier.weight(1f).height(46.dp)
-                            ) { Text("选择导入文件夹", fontSize = 13.sp, fontWeight = FontWeight.Medium) }
-                        }
-                        val importReady = if (importBackend == "webdav") savedWebDavUrl.isNotBlank() && remoteImportPath.isNotBlank() else importFolderUri.isNotBlank()
-                        Button(
-                            onClick = { state.localImportNow() },
-                            enabled = importReady && state.busyText == null,
-                            shape = RoundedCornerShape(18.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = TvColors.accent, contentColor = TvColors.onAccent),
-                            modifier = Modifier.weight(1f).height(46.dp)
-                        ) { Text("立即导入", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
-                    }
-                    TaskStatusLines(
-                        plannedAt = state.settings.localImportPlannedAt,
-                        startedAt = state.settings.localImportStartedAt,
-                        finishedAt = state.settings.localImportLastAt,
-                        result = state.settings.localImportLastResult,
-                        message = state.settings.localImportLastMessage
-                    )
-                }
-            }
-
-            Surface(shape = RoundedCornerShape(20.dp), color = TvColors.surface) {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 13.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    ScheduleEditor(
                         title = "导出计划",
-                        description = "定时将本地数据以完整快照导出到本地文件夹或 WebDAV 云端目录；每次写入其下 TimelineVoyagerBackup 子文件夹，不维护增量链，旧备份丢失不会影响后续备份。",
+                        description = "定时将本地数据以完整快照导出到本地文件夹或 WebDAV 云端目录；每次写入其下 TimelineVoyagerBackup 子文件夹。",
                         freq = exportFreq, onFreq = { exportFreq = it },
                         time = exportTime, onTime = { exportTime = it },
                         weekday = exportWeekday, onWeekday = { exportWeekday = it },
@@ -974,7 +883,7 @@ private fun ImportExportPage(state: TvAppState, onBack: () -> Unit) {
                         }
                     )
                     Text(
-                        "每次导出都会生成一份独立的完整快照；JSON 快照包含记录数与 SHA-256 摘要，写入后自动回读校验。旧的 v1/增量 JSON 文件仍可通过“导入位置文件”合并读取。",
+                        "每次导出都会生成一份独立的完整快照；JSON 快照包含记录数与 SHA-256 摘要，写入后自动回读校验。",
                         color = TvColors.text3, fontSize = 11.5.sp, lineHeight = 16.sp
                     )
                     Text(
@@ -999,7 +908,7 @@ private fun ImportExportPage(state: TvAppState, onBack: () -> Unit) {
                                         pickerEntries = emptyList()
                                         pickerError = null
                                         pickerPath = if (sameUrl) remoteExportPath.ifBlank { "/" } else "/"
-                                        pickerDirection = WorkScheduler.DIRECTION_EXPORT
+                                        pickerOpen = true
                                     }
                                 },
                                 shape = RoundedCornerShape(18.dp),
@@ -1014,7 +923,7 @@ private fun ImportExportPage(state: TvAppState, onBack: () -> Unit) {
                                 modifier = Modifier.weight(1f).height(46.dp)
                             ) { Text("选择导出文件夹", fontSize = 13.sp, fontWeight = FontWeight.Medium) }
                         }
-                        val exportReady = if (exportBackend == "webdav") savedWebDavUrl.isNotBlank() && remoteExportPath.isNotBlank() else exportFolderUri.isNotBlank()
+                        val exportReady = if (exportBackend == "webdav") WorkScheduler.hasTarget(state.settings) else exportFolderUri.isNotBlank()
                         Button(
                             onClick = { state.localExportNow() },
                             enabled = exportReady && state.busyText == null,
@@ -1035,23 +944,7 @@ private fun ImportExportPage(state: TvAppState, onBack: () -> Unit) {
 
             Button(
                 onClick = {
-                    val normalizedImportTime = importTime.trim()
                     val normalizedExportTime = exportTime.trim()
-                    if (importFreq != "off") {
-                        if (importBackend == "webdav") {
-                            if (savedWebDavUrl.isBlank()) {
-                                state.showMessage("请先配置 WebDAV 连接")
-                                return@Button
-                            }
-                            if (remoteImportPath.isBlank()) {
-                                state.showMessage("请先选择云端导入目录")
-                                return@Button
-                            }
-                        } else if (importFolderUri.isBlank()) {
-                            state.showMessage("请先选择导入文件夹")
-                            return@Button
-                        }
-                    }
                     if (exportFreq != "off") {
                         if (exportBackend == "webdav") {
                             if (savedWebDavUrl.isBlank()) {
@@ -1067,23 +960,13 @@ private fun ImportExportPage(state: TvAppState, onBack: () -> Unit) {
                             return@Button
                         }
                     }
-                    if (importFreq != "off" && !WorkScheduler.isValidTime(normalizedImportTime)) {
-                        state.showMessage("导入时间格式应为 HH:mm，例如 08:30")
-                        return@Button
-                    }
                     if (exportFreq != "off" && !WorkScheduler.isValidTime(normalizedExportTime)) {
                         state.showMessage("导出时间格式应为 HH:mm，例如 09:00")
                         return@Button
                     }
-                    val importDay = importMonthDay.toIntOrNull()?.coerceIn(1, 28) ?: 1
                     val exportDay = exportMonthDay.toIntOrNull()?.coerceIn(1, 28) ?: 1
-                    state.saveLocalPlan(
-                        importFreq, normalizedImportTime, importWeekday, importDay,
-                        exportFreq, normalizedExportTime, exportWeekday, exportDay
-                    )
-                    importMonthDay = importDay.toString()
+                    state.saveLocalPlan(exportFreq, normalizedExportTime, exportWeekday, exportDay)
                     exportMonthDay = exportDay.toString()
-                    importTime = WorkScheduler.formatTime(normalizedImportTime)
                     exportTime = WorkScheduler.formatTime(normalizedExportTime)
                     state.showMessage("定时计划已保存")
                 },
@@ -1092,24 +975,6 @@ private fun ImportExportPage(state: TvAppState, onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().height(50.dp)
             ) { Text("保存计划", fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
 
-            Surface(shape = RoundedCornerShape(20.dp), color = TvColors.surface) {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 13.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    val importModeLabel = if (importMode == LocalAutoSync.IMPORT_MODE_INCREMENTAL) "增量" else "全量"
-                    Text(
-                        "导入计划：${WorkScheduler.describeSummary(state.settings, WorkScheduler.DIRECTION_IMPORT)}（${WorkScheduler.backendLabel(state.settings, WorkScheduler.DIRECTION_IMPORT)} · $importModeLabel）",
-                        color = TvColors.text, fontSize = 13.sp, fontWeight = FontWeight.Medium
-                    )
-                    Text(WorkScheduler.describeNext(state.settings, WorkScheduler.DIRECTION_IMPORT), color = TvColors.text2, fontSize = 12.sp)
-                    Text(
-                        "导出计划：${WorkScheduler.describeSummary(state.settings, WorkScheduler.DIRECTION_EXPORT)}（${WorkScheduler.backendLabel(state.settings, WorkScheduler.DIRECTION_EXPORT)} · ${exportFormatSummary(state.settings)}）",
-                        color = TvColors.text, fontSize = 13.sp, fontWeight = FontWeight.Medium
-                    )
-                    Text(WorkScheduler.describeNext(state.settings, WorkScheduler.DIRECTION_EXPORT), color = TvColors.text2, fontSize = 12.sp)
-                }
-            }
             Spacer(Modifier.height(18.dp))
         }
     }
@@ -1154,30 +1019,9 @@ private fun ImportExportPage(state: TvAppState, onBack: () -> Unit) {
         )
     }
 
-    if (state.emptyFolderSnapshotPending) {
-        AlertDialog(
-            onDismissRequest = { state.dismissEmptyFolderSnapshot() },
-            containerColor = TvColors.surface2,
-            titleContentColor = TvColors.text,
-            textContentColor = TvColors.text2,
-            shape = RoundedCornerShape(24.dp),
-            title = { Text("确认清空本地数据？", fontSize = 18.sp, fontWeight = FontWeight.SemiBold) },
-            text = { Text(state.settings.localImportLastMessage.ifBlank { "所选位置中最新的文件是合法的空快照。" }, fontSize = 13.5.sp, lineHeight = 19.sp) },
-            confirmButton = {
-                TextButton(onClick = {
-                    state.dismissEmptyFolderSnapshot()
-                    state.localImportNow(allowEmptySnapshot = true)
-                }) { Text("清空并导入", color = TvColors.danger) }
-            },
-            dismissButton = {
-                TextButton(onClick = { state.dismissEmptyFolderSnapshot() }) { Text("取消", color = TvColors.text2) }
-            }
-        )
-    }
-
-    pickerDirection?.let { direction ->
+    if (pickerOpen) {
         WebDavDirectoryDialog(
-            title = if (direction == WorkScheduler.DIRECTION_IMPORT) "选择云端导入目录" else "选择云端导出目录",
+            title = "选择云端导出目录",
             path = pickerPath,
             entries = pickerEntries,
             loading = pickerLoading,
@@ -1185,10 +1029,10 @@ private fun ImportExportPage(state: TvAppState, onBack: () -> Unit) {
             onPathChange = { pickerPath = it },
             onRefresh = { pickerReload++ },
             onSelect = {
-                state.setWebDavScheduleFolder(direction, pickerPath)
-                pickerDirection = null
+                state.setWebDavExportFolder(pickerPath)
+                pickerOpen = false
             },
-            onDismiss = { pickerDirection = null }
+            onDismiss = { pickerOpen = false }
         )
     }
 }
@@ -1390,10 +1234,10 @@ private fun TaskStatusLines(plannedAt: Long, startedAt: Long, finishedAt: Long, 
 }
 
 @Composable
-private fun SyncInfoRow(label: String, value: String) {
+private fun SyncInfoRow(label: String, value: String, valueColor: androidx.compose.ui.graphics.Color = TvColors.text) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
         Text(label, color = TvColors.text3, fontSize = 12.sp, modifier = Modifier.width(98.dp))
-        Text(value, color = TvColors.text, fontSize = 12.5.sp, lineHeight = 18.sp, modifier = Modifier.weight(1f))
+        Text(value, color = valueColor, fontSize = 12.5.sp, lineHeight = 18.sp, modifier = Modifier.weight(1f))
     }
 }
 

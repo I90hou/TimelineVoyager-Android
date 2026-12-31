@@ -274,6 +274,11 @@ class SettingsStore(context: Context) {
         get() = prefs.getString("cloud_webdav_password", "") ?: ""
         set(v) { prefs.edit().putString("cloud_webdav_password", v).apply() }
 
+    /** WebDAV 连接状态：unknown（未测试）/ connected（已连接）/ disconnected（已断开）。 */
+    var webDavStatus: String
+        get() = prefs.getString("cloud_webdav_status", "unknown")?.takeIf { it == "connected" || it == "disconnected" } ?: "unknown"
+        set(v) { prefs.edit().putString("cloud_webdav_status", v.takeIf { it == "connected" || it == "disconnected" } ?: "unknown").apply() }
+
     /** 云端导入目录（相对服务器地址的绝对路径，如 /TimelineVoyager/import） */
     var webDavImportFolderPath: String
         get() = prefs.getString("cloud_webdav_import_path", "") ?: ""

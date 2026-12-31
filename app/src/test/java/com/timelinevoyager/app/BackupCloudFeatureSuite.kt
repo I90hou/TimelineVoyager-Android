@@ -87,23 +87,19 @@ class BackupCloudFeatureSuite {
         settings.localExportBackend = "webdav"
         settings.localExportFreq = "daily"
         settings.localExportTime = "03:30"
-        assertFalse(WorkScheduler.hasTarget(settings, WorkScheduler.DIRECTION_EXPORT))
-        assertEquals(0L, WorkScheduler.nextTrigger(settings, WorkScheduler.DIRECTION_EXPORT, 1_767_000_000_000L))
+        assertFalse(WorkScheduler.hasTarget(settings))
+        assertEquals(0L, WorkScheduler.nextTrigger(settings, 1_767_000_000_000L))
 
         settings.webDavUrl = "https://dav.example.test/"
-        assertFalse("缺少云端目录时不应视为可执行", WorkScheduler.hasTarget(settings, WorkScheduler.DIRECTION_EXPORT))
+        assertFalse("缺少云端目录时不应视为可执行", WorkScheduler.hasTarget(settings))
 
         settings.webDavExportFolderPath = "/TimelineVoyager/export"
-        assertTrue(WorkScheduler.hasTarget(settings, WorkScheduler.DIRECTION_EXPORT))
-        assertTrue(WorkScheduler.nextTrigger(settings, WorkScheduler.DIRECTION_EXPORT, 1_767_000_000_000L) > 1_767_000_000_000L)
-        assertEquals("WebDAV 云端", WorkScheduler.backendLabel(settings, WorkScheduler.DIRECTION_EXPORT))
+        assertTrue(WorkScheduler.hasTarget(settings))
+        assertTrue(WorkScheduler.nextTrigger(settings, 1_767_000_000_000L) > 1_767_000_000_000L)
+        assertEquals("WebDAV 云端", WorkScheduler.backendLabel(settings))
 
         settings.localExportBackend = "local"
-        assertEquals("本地文件夹", WorkScheduler.backendLabel(settings, WorkScheduler.DIRECTION_EXPORT))
-        assertFalse(WorkScheduler.hasTarget(settings, WorkScheduler.DIRECTION_EXPORT))
-
-        settings.localImportBackend = "webdav"
-        settings.webDavImportFolderPath = "/TimelineVoyager/import"
-        assertTrue(WorkScheduler.hasTarget(settings, WorkScheduler.DIRECTION_IMPORT))
+        assertEquals("本地文件夹", WorkScheduler.backendLabel(settings))
+        assertFalse(WorkScheduler.hasTarget(settings))
     }
 }

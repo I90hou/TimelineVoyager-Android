@@ -445,6 +445,7 @@ object LocalAutoSync {
         val s = repo.settings
         val startedAt = System.currentTimeMillis()
         s.localExportStartedAt = startedAt
+        val backendWebDav = s.localExportBackend == "webdav"
         val format = s.localExportFormat.takeIf { it in ExportFormat.ALL } ?: ExportFormat.JSON
         val result = try {
             val target = resolveExportTarget(context, s, storage)
@@ -474,6 +475,7 @@ object LocalAutoSync {
             LocalTaskResult(false, false, 0, RESULT_FAILED, msg)
         }
         val finishedAt = System.currentTimeMillis()
+        if (backendWebDav && !result.ok) s.webDavStatus = "disconnected"
         s.localExportLastAt = finishedAt
         s.localExportLastResult = result.result
         s.localExportLastMessage = result.message
@@ -583,6 +585,66 @@ object LocalAutoSync {
     }
 
     /** 手动导出：先生成到缓存临时文件并校验，再写入用户选择的 URI，最后回读校验；不更新定时任务状态。 */
+    /**
+     * 手动导出：位置数据与配置数据都选时，只让用户选择一个文件夹，
+     * 在同一文件夹内生成两个独立文件（TimelineVoyager-location-* 与 TimelineVoyager-config-*）。
+     */
+    fun exportManualToFolder(
+        context: Context,
+        repo: PointRepository,
+        treeUri: Uri,
+        format: String,
+        stamp: String
+    ): LocalTaskResult = DataOperationLock.withLock {
+        try {
+            val folder = SafSyncStorage(context).folder(treeUri.toString())
+                ?: throw IOException("无法访问所选文件夹，请重新选择")
+            if (!folder.exists || !folder.isDirectory) throw IOException("所选文件夹不可用，请重新选择")
+            if (!folder.canWrite) throw IOException("所选文件夹不可写，请重新选择")
+            val locExt = ExportFormat.extension(format)
+            val locName = uniqueManualName(folder, "TimelineVoyager-location-$stamp.$locExt")
+            val locFile = folder.createFile(ExportFormat.mime(format), locName)
+                ?: throw IOException("无法在所选文件夹中创建位置数据文件")
+            val locResult = exportToUri(context, repo, Uri.parse(locFile.uri), format, ExportFormat.MODE_FULL)
+            if (!locResult.ok) {
+                runCatching { locFile.delete() }
+                return@withLock LocalTaskResult(false, false, 0, RESULT_FAILED, "位置数据导出失败：${locResult.message}")
+            }
+            val configName = uniqueManualName(folder, "TimelineVoyager-config-$stamp.json")
+            val configFile = folder.createFile("application/json", configName)
+                ?: run {
+                    runCatching { locFile.delete() }
+                    return@withLock LocalTaskResult(false, false, 0, RESULT_FAILED, "无法在所选文件夹中创建配置数据文件")
+                }
+            val configResult = exportConfigToUri(context, repo, Uri.parse(configFile.uri))
+            if (!configResult.ok) {
+                runCatching { configFile.delete() }
+                return@withLock LocalTaskResult(
+                    false, false, 0, RESULT_FAILED,
+                    "位置数据已导出（${locFile.name}），但配置数据导出失败：${configResult.message}"
+                )
+            }
+            val message = "已导出到所选文件夹：${locFile.name}、${configFile.name}"
+            AppLog.i("ManualExport", "文件夹导出成功 location=${locFile.name} config=${configFile.name} count=${locResult.count} fences=${configResult.count}")
+            LocalTaskResult(true, true, locResult.count, RESULT_SUCCESS, message)
+        } catch (t: Throwable) {
+            val msg = t.message ?: "未知错误"
+            AppLog.w("ManualExport", "文件夹导出失败: $msg", t)
+            LocalTaskResult(false, false, 0, RESULT_FAILED, msg)
+        }
+    }
+
+    private fun uniqueManualName(folder: SyncFolder, name: String): String {
+        var candidate = name
+        var index = 2
+        while (folder.findFile(candidate)?.exists == true) {
+            val dot = name.lastIndexOf('.')
+            candidate = if (dot > 0) name.substring(0, dot) + "-$index" + name.substring(dot) else "$name-$index"
+            index++
+        }
+        return candidate
+    }
+
     fun exportToUri(
         context: Context,
         repo: PointRepository,

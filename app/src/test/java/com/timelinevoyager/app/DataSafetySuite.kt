@@ -373,16 +373,17 @@ class DataSafetySuite {
     // T-14 WorkScheduler pure trigger calculation & unique work-style naming remains deterministic
     @Test fun t14_nextTriggerCalculationIsStable() {
         val s = repo.settings
-        s.localImportFreq = "daily"
-        s.localImportTime = "09:30"
-        s.localImportFolderUri = "content://test/folder"
+        s.localExportFreq = "daily"
+        s.localExportTime = "09:30"
+        s.localExportBackend = "local"
+        s.localExportFolderUri = "content://test/folder"
         val now = java.time.ZonedDateTime.of(2026, 12, 29, 8, 0, 0, 0, java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-        val next = WorkScheduler.nextTrigger(s, WorkScheduler.DIRECTION_IMPORT, now)
+        val next = WorkScheduler.nextTrigger(s, now)
         assertTrue(next > now)
-        val next2 = WorkScheduler.nextTrigger(s, WorkScheduler.DIRECTION_IMPORT, now)
+        val next2 = WorkScheduler.nextTrigger(s, now)
         assertEquals(next, next2)
-        s.localImportFreq = "off"
-        assertEquals(0L, WorkScheduler.nextTrigger(s, WorkScheduler.DIRECTION_IMPORT, now))
+        s.localExportFreq = "off"
+        assertEquals(0L, WorkScheduler.nextTrigger(s, now))
     }
 
     // T-15 global lock serializes concurrent operations even on exception and releases lock

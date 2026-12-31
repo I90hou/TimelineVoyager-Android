@@ -18,14 +18,12 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
- * 基于 WorkManager 的本地定时任务调度（不做精确闹钟，不绕过系统后台限制）。
- * - 每次只保留“下一次”的一次性任务；任务完成后在同一任务链上安排下一次；
- * - 使用带触发时间戳的唯一任务名 + KEEP，避免重复注册；
- * - 计划变更、时区/系统时间变化时调用 reschedule() 取消旧任务并重新计算；
- * - 设备重启后由 WorkManager 恢复已持久化的任务。
+ * 基于 WorkManager 的定时导出调度（不申请精确闹钟，不绕过系统后台限制）。
+ * - 仅保留“下一次”导出任务；成功后安排下一次；
+ * - 计划变更时取消旧任务并重新计算；
+ * - 启动与重排时会清理旧版本遗留的“导入计划”任务。
  */
 object WorkScheduler {
-    const val DIRECTION_IMPORT = "import"
     const val DIRECTION_EXPORT = "export"
     const val ACTION_LOCAL_TASK_DONE = "com.timelinevoyager.app.action.LOCAL_TASK_DONE"
     const val EXTRA_DIRECTION = "direction"
@@ -36,126 +34,109 @@ object WorkScheduler {
     const val KEY_DIRECTION = "direction"
     const val KEY_SCHEDULED_AT = "scheduled_at"
     private const val TAG_PREFIX = "timeline_local_"
+    private const val LEGACY_IMPORT_TAG = "timeline_local_import"
 
-    private fun tag(direction: String) = "$TAG_PREFIX$direction"
-    private fun workName(direction: String, at: Long) = "${TAG_PREFIX}${direction}_$at"
+    private fun tagExport() = "${TAG_PREFIX}${DIRECTION_EXPORT}"
+    private fun workName(at: Long) = "${TAG_PREFIX}${DIRECTION_EXPORT}_$at"
 
     private fun fmt(ms: Long): String =
         SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA).format(Date(ms))
 
-    /** 下一次触发时间；关闭或缺少可执行目标时返回 0。 */
-    fun nextTrigger(s: SettingsStore, direction: String, now: Long = System.currentTimeMillis()): Long {
-        val freq: String
-        val time: String
-        val weekday: Int
-        val monthDay: Int
-        if (direction == DIRECTION_IMPORT) {
-            freq = s.localImportFreq; time = s.localImportTime
-            weekday = s.localImportWeekday; monthDay = s.localImportMonthDay
-        } else {
-            freq = s.localExportFreq; time = s.localExportTime
-            weekday = s.localExportWeekday; monthDay = s.localExportMonthDay
-        }
-        if (freq == "off" || freq.isBlank() || !hasTarget(s, direction)) return 0L
-        return computeNextTrigger(freq, time, weekday, monthDay, now)
+    /** 下一次导出触发时间；关闭或缺少可执行目标时返回 0。 */
+    fun nextTrigger(s: SettingsStore, now: Long = System.currentTimeMillis()): Long {
+        if (s.localExportFreq == "off" || s.localExportFreq.isBlank() || !hasTarget(s)) return 0L
+        return computeNextTrigger(
+            s.localExportFreq, s.localExportTime, s.localExportWeekday, s.localExportMonthDay, now
+        )
     }
 
-    /** 当前定时计划是否已经选择可执行目标：本地文件夹 URI，或已配置的 WebDAV 账号与目录。 */
-    fun hasTarget(s: SettingsStore, direction: String): Boolean {
-        return if (direction == DIRECTION_IMPORT) {
-            if (s.localImportBackend == "webdav") {
-                s.webDavConfig().isConfigured && s.webDavImportFolderPath.isNotBlank()
-            } else s.localImportFolderUri.isNotBlank()
-        } else {
-            if (s.localExportBackend == "webdav") {
-                s.webDavConfig().isConfigured && s.webDavExportFolderPath.isNotBlank()
-            } else s.localExportFolderUri.isNotBlank()
-        }
+    /** 当前导出计划是否已经选择可执行目标：本地文件夹 URI，或已配置的 WebDAV 账号与目录。 */
+    fun hasTarget(s: SettingsStore): Boolean {
+        return if (s.localExportBackend == "webdav") {
+            s.webDavConfig().isConfigured && s.webDavExportFolderPath.isNotBlank()
+        } else s.localExportFolderUri.isNotBlank()
     }
 
-    fun backendLabel(s: SettingsStore, direction: String): String {
-        val webdav = if (direction == DIRECTION_IMPORT) s.localImportBackend == "webdav" else s.localExportBackend == "webdav"
-        return if (webdav) "WebDAV 云端" else "本地文件夹"
+    fun backendLabel(s: SettingsStore): String {
+        return if (s.localExportBackend == "webdav") "WebDAV 云端" else "本地文件夹"
     }
 
     fun reschedule(ctx: Context) {
         val c = ctx.applicationContext
         val s = SettingsStore(c)
-        rescheduleOne(c, s, DIRECTION_IMPORT)
-        rescheduleOne(c, s, DIRECTION_EXPORT)
+        // 删除旧版本可能残留的导入计划任务
+        WorkManager.getInstance(c).cancelAllWorkByTag(LEGACY_IMPORT_TAG)
+        rescheduleExport(c, s)
     }
 
-    private fun rescheduleOne(c: Context, s: SettingsStore, direction: String) {
+    private fun rescheduleExport(c: Context, s: SettingsStore) {
         val wm = WorkManager.getInstance(c)
-        wm.cancelAllWorkByTag(tag(direction))
-        val next = nextTrigger(s, direction)
+        wm.cancelAllWorkByTag(tagExport())
+        val next = nextTrigger(s)
         if (next == 0L) {
-            AppLog.i("WorkScheduler", "${label(direction)}未开启或未选择目标，已取消定时任务")
+            AppLog.i("WorkScheduler", "定时导出未开启或未选择目标，已取消定时任务")
             return
         }
-        enqueueAt(c, direction, next)
+        enqueueAt(c, next)
     }
 
     /**
-     * 启动时确保已有计划存在可执行任务，但不取消正在运行或已排队的工作。
+     * 启动时确保已有导出计划存在可执行任务，但不取消正在运行或已排队的工作。
      * 用于覆盖旧版本升级、系统强制停止后重新打开等场景；设备重启与任务持久化由 WorkManager 负责。
      */
     fun ensureScheduled(ctx: Context) {
         val c = ctx.applicationContext
         val s = SettingsStore(c)
-        ensureOne(c, s, DIRECTION_IMPORT)
-        ensureOne(c, s, DIRECTION_EXPORT)
-    }
-
-    private fun ensureOne(c: Context, s: SettingsStore, direction: String) {
+        runCatching { WorkManager.getInstance(c).cancelAllWorkByTag(LEGACY_IMPORT_TAG) }
         val wm = WorkManager.getInstance(c)
-        val future = wm.getWorkInfosByTag(tag(direction))
+        val future = wm.getWorkInfosByTag(tagExport())
         future.addListener({
             runCatching {
                 val infos = future.get()
                 val hasActive = infos.any { !it.state.isFinished }
                 if (!hasActive) {
-                    val next = nextTrigger(s, direction)
+                    val next = nextTrigger(s)
                     if (next > 0L) {
-                        AppLog.i("WorkScheduler", "启动检查发现${label(direction)}缺少待执行任务，补建下一次")
-                        enqueueAt(c, direction, next)
+                        AppLog.i("WorkScheduler", "启动检查发现定时导出缺少待执行任务，补建下一次")
+                        enqueueAt(c, next)
                     }
                 }
             }.onFailure { AppLog.w("WorkScheduler", "启动检查调度状态失败", it) }
         }, androidx.core.content.ContextCompat.getMainExecutor(c))
     }
 
-    /** 定时任务成功后调用：按当前时间计算下一次并排入 WorkManager。 */
-    fun enqueueNext(ctx: Context, direction: String) {
+    /** 定时导出任务完成后调用：按当前时间计算下一次并排入 WorkManager。 */
+    fun enqueueNext(ctx: Context) {
         val c = ctx.applicationContext
         val s = SettingsStore(c)
-        val next = nextTrigger(s, direction)
+        val next = nextTrigger(s)
         if (next == 0L) {
-            AppLog.i("WorkScheduler", "${label(direction)}计划已关闭或无目标位置，不再安排下一次")
+            AppLog.i("WorkScheduler", "定时导出计划已关闭或无目标位置，不再安排下一次")
             return
         }
-        enqueueAt(c, direction, next)
+        s.localExportPlannedAt = next
+        enqueueAt(c, next)
     }
 
-    private fun enqueueAt(c: Context, direction: String, at: Long) {
+    private fun enqueueAt(c: Context, at: Long) {
         val now = System.currentTimeMillis()
         val delay = (at - now).coerceAtLeast(1L)
         val request = OneTimeWorkRequestBuilder<LocalTaskWorker>()
-            .setInputData(workDataOf(KEY_DIRECTION to direction, KEY_SCHEDULED_AT to at))
+            .setInputData(workDataOf(KEY_DIRECTION to DIRECTION_EXPORT, KEY_SCHEDULED_AT to at))
             .setInitialDelay(delay, TimeUnit.MILLISECONDS)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
-            .addTag(tag(direction))
+            .addTag(tagExport())
             .build()
         val result = runCatching {
-            WorkManager.getInstance(c).enqueueUniqueWork(workName(direction, at), ExistingWorkPolicy.KEEP, request)
+            WorkManager.getInstance(c).enqueueUniqueWork(workName(at), ExistingWorkPolicy.KEEP, request)
         }
         result.onSuccess {
             AppLog.i(
                 "WorkScheduler",
-                "已安排${label(direction)} next=${fmt(at)} delay=${delay}ms work=${request.id}"
+                "已安排定时导出 next=${fmt(at)} delay=${delay}ms work=${request.id}"
             )
         }.onFailure {
-            AppLog.w("WorkScheduler", "安排${label(direction)}失败", it)
+            AppLog.w("WorkScheduler", "安排定时导出失败", it)
         }
     }
 
@@ -236,40 +217,26 @@ object WorkScheduler {
         else -> "周一"
     }
 
-    private fun label(direction: String) = if (direction == DIRECTION_IMPORT) "定时导入" else "定时导出"
-
-    fun describeSummary(s: SettingsStore, direction: String): String {
-        val freq: String
-        val time: String
-        val weekday: Int
-        val monthDay: Int
-        if (direction == DIRECTION_IMPORT) {
-            freq = s.localImportFreq; time = s.localImportTime
-            weekday = s.localImportWeekday; monthDay = s.localImportMonthDay
-        } else {
-            freq = s.localExportFreq; time = s.localExportTime
-            weekday = s.localExportWeekday; monthDay = s.localExportMonthDay
-        }
-        val offLabel = if (direction == DIRECTION_IMPORT) "关闭（仍可手动导入）" else "关闭（仍可手动备份）"
+    fun describeSummary(s: SettingsStore): String {
+        val freq = s.localExportFreq
+        val offLabel = "关闭（仍可手动备份）"
         if (freq == "off") return offLabel
-        if (!hasTarget(s, direction)) {
-            val webdav = if (direction == DIRECTION_IMPORT) s.localImportBackend == "webdav" else s.localExportBackend == "webdav"
-            return if (!webdav) "未选择文件夹"
+        if (!hasTarget(s)) {
+            return if (s.localExportBackend != "webdav") "未选择文件夹"
             else if (!s.webDavConfig().isConfigured) "未配置 WebDAV 连接" else "未选择云端目录"
         }
-        val t = formatTime(time)
+        val t = formatTime(s.localExportTime)
         return when (freq) {
             "daily" -> "每天 $t"
-            "weekly" -> "每${weekdayLabel(weekday)} $t"
-            "monthly" -> "每月 ${monthDay.coerceIn(1, 28)} 日 $t"
+            "weekly" -> "每${weekdayLabel(s.localExportWeekday)} $t"
+            "monthly" -> "每月 ${s.localExportMonthDay.coerceIn(1, 28)} 日 $t"
             else -> offLabel
         }
     }
 
-    fun describeNext(s: SettingsStore, direction: String): String {
-        val next = nextTrigger(s, direction)
-        val label = if (direction == DIRECTION_IMPORT) "导入" else "备份"
-        if (next == 0L) return "自动${label}未开启"
-        return "下次${label}：" + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date(next))
+    fun describeNext(s: SettingsStore): String {
+        val next = nextTrigger(s)
+        if (next == 0L) return "自动备份未开启"
+        return "下次备份：" + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date(next))
     }
 }
