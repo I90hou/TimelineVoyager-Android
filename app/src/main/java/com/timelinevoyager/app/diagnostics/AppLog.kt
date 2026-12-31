@@ -74,6 +74,18 @@ object AppLog {
     fun exportFileName(): String =
         "TimeTrek-logs-${exportFmt.format(LocalDateTime.now())}.txt"
 
+    /** 清除全部诊断日志文件（“清除本机数据”使用）；不重置崩溃处理器与日志目录。 */
+    fun clearAll(context: Context) {
+        val app = context.applicationContext
+        synchronized(lock) {
+            val dir = logDir(app)
+            dir.listFiles()?.forEach { f ->
+                if (f.isFile && f.name.startsWith("tv-") && f.name.endsWith(".log")) f.delete()
+            }
+            lastPruneDay = null
+        }
+    }
+
     fun summary(context: Context): LogSummary {
         val app = context.applicationContext
         val files = synchronized(lock) {
