@@ -854,7 +854,7 @@ class LocationTrackingService : Service() {
         val brand = TimeTrekLocale.brand(this)
         val stateText = when (notificationStateKey()) {
             "unavailable" -> TimeTrekLocale.tr(this, "等待定位服务", "Waiting for location")
-            "paused" -> TimeTrekLocale.tr(this, "记录中（暂停中）", "Recording (Paused)")
+            "paused" -> TimeTrekLocale.tr(this, "暂停中", "Paused")
             else -> TimeTrekLocale.tr(this, "记录中", "Recording")
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
@@ -879,7 +879,7 @@ class LocationTrackingService : Service() {
     }
 
     /**
-     * 通知在“记录中 / 记录中（暂停中） / 等待定位服务”状态切换时刷新；
+     * 通知在“记录中 / 暂停中 / 等待定位服务”状态切换时刷新；
      * 处于围栏暂停期间由心跳强制重发同一持续通知（setOnlyAlertOnce + 静默通道），
      * 即使系统或桌面误清理了通知也会自动恢复，确保暂停时仍能确认服务存活。
      */
