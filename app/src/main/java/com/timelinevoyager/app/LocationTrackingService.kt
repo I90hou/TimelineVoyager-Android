@@ -330,16 +330,18 @@ class LocationTrackingService : Service() {
                 START_NOT_STICKY
             }
             ACTION_RECONFIGURE -> handleReconfigure()
+            ACTION_SET_HIKE -> handleSetHike(intent)
             ACTION_LANGUAGE_CHANGED -> handleLanguageChanged()
             ACTION_DEBUG_MARK -> handleDebugMark()
-            ACTION_START -> handleStart()
+            ACTION_START -> handleStart(hikeHighAccuracy = false)
+            ACTION_START_HIKE -> handleStart(hikeHighAccuracy = true)
             else -> handleRestoreOrReconfigure(isReconfigure = false)
         }
     }
 
     private fun newSessionId(): String = "gps_tracker:${UUID.randomUUID()}"
 
-    private fun handleStart(): Int {
+    private fun handleStart(hikeHighAccuracy: Boolean): Int {
         if (!hasLocationPermission()) {
             beginStop(clearIntent = true, reason = "permission_lost")
             return START_NOT_STICKY
@@ -348,6 +350,10 @@ class LocationTrackingService : Service() {
         if (state == TrackingLifecycleState.STOPPING || state == TrackingLifecycleState.DESTROYED) {
             return START_NOT_STICKY
         }
+        // 徒步高精度是会话级状态：普通开始默认关闭，地图一键入口开始时置为开启。
+        getSharedPreferences(STATUS_PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_HIKE_HIGH_ACCURACY, hikeHighAccuracy)
+            .apply()
         startForegroundCompat(buildNotification())
         cancelSingleFix("start_new_session")
         cancelPendingWatchdog()
@@ -386,6 +392,23 @@ class LocationTrackingService : Service() {
         return START_NOT_STICKY
     }
 
+    private fun handleSetHike(intent: Intent?): Int {
+        val enabled = intent?.getBooleanExtra(EXTRA_HIKE_ENABLED, false) ?: false
+        val state = lifecycle.state
+        if (state == TrackingLifecycleState.STOPPED || state == TrackingLifecycleState.STOPPING || state == TrackingLifecycleState.DESTROYED) {
+            if (enabled) return handleStart(hikeHighAccuracy = true)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        getSharedPreferences(STATUS_PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_HIKE_HIGH_ACCURACY, enabled)
+            .apply()
+        if (state == TrackingLifecycleState.RUNNING) {
+            applyConfiguration(token = lifecycle.token(), reason = "hike_toggle")
+        }
+        return START_STICKY
+    }
+
     private fun handleReconfigure(): Int {
         val prefs = getSharedPreferences(STATUS_PREFS, Context.MODE_PRIVATE)
         if (!prefs.getBoolean(KEY_DESIRED, false)) {
@@ -417,6 +440,7 @@ class LocationTrackingService : Service() {
             samplingClearedForStop = false
             val storedSession = prefs.getString(KEY_SESSION, "").orEmpty()
             if (storedSession.isBlank()) {
+                prefs.edit().putBoolean(KEY_HIKE_HIGH_ACCURACY, false).apply()
                 val newSession = newSessionId()
                 val token = lifecycle.startNewSession(newSession)
                 clearRuntimeCoordinates()
@@ -498,7 +522,7 @@ class LocationTrackingService : Service() {
     private fun applyConfiguration(token: LifecycleToken, reason: String, applyToRequest: Boolean = true) {
         val settings = SettingsStore(this)
         val enqueued = sampling.configure(
-            settings.gpsSamplingConfig(),
+            settings.gpsSamplingConfig().copy(hikeHighAccuracyMode = isHikeHighAccuracyActive()),
             System.currentTimeMillis()
         ) { applied ->
             mainHandler.post {
@@ -852,11 +876,16 @@ class LocationTrackingService : Service() {
         if (started) lastSingleFixAtMs = now
     }
 
+    private fun isHikeHighAccuracyActive(): Boolean =
+        getSharedPreferences(STATUS_PREFS, Context.MODE_PRIVATE).getBoolean(KEY_HIKE_HIGH_ACCURACY, false)
+
     private fun notificationStateKey(): String {
         val snap = sampling.snapshot()
         return when {
             providerUnavailable -> "unavailable"
+            // 地理围栏优先级最高：围栏暂停期间即使徒步高精度会话开启，通知仍显示暂停中。
             snap.geofencePausedZoneId != null -> "paused"
+            isHikeHighAccuracyActive() -> "hike"
             else -> "recording"
         }
     }
@@ -866,6 +895,7 @@ class LocationTrackingService : Service() {
         val stateText = when (notificationStateKey()) {
             "unavailable" -> TimelineVoyagerLocale.tr(this, "等待定位服务", "Waiting for location")
             "paused" -> TimelineVoyagerLocale.tr(this, "暂停中", "Paused")
+            "hike" -> TimelineVoyagerLocale.tr(this, "高精度记录中", "High-accuracy recording")
             else -> TimelineVoyagerLocale.tr(this, "记录中", "Recording")
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
@@ -989,6 +1019,7 @@ class LocationTrackingService : Service() {
             putExtra(EXTRA_LAST_SAVED_TIME, prefs.getLong(KEY_LAST_SAVED_TIME, 0L))
             putExtra(EXTRA_PAUSED, false)
             putExtra(EXTRA_GEOFENCE_PAUSED, geofencePaused)
+            putExtra(EXTRA_HIKE_HIGH_ACCURACY, active && isHikeHighAccuracyActive())
             putExtra(EXTRA_STRATEGY_LABEL, strategyLabel)
             putExtra(EXTRA_STATIONARY, stationary)
             putExtra(EXTRA_QUALITY_DEGRADED, qualityDegraded)
@@ -1063,7 +1094,7 @@ class LocationTrackingService : Service() {
             getSharedPreferences(STATUS_PREFS, Context.MODE_PRIVATE).edit()
                 .putBoolean(KEY_DESIRED, false).putBoolean(KEY_USER_PAUSED, false)
                 .putBoolean(KEY_PROVIDER_UNAVAILABLE, false)
-                .remove(KEY_SESSION).remove(KEY_PAUSED_ZONE)
+                .remove(KEY_SESSION).remove(KEY_PAUSED_ZONE).remove(KEY_HIKE_HIGH_ACCURACY)
                 .remove(KEY_SAMPLING_STATE).remove(KEY_STRATEGY_LABEL).remove(KEY_STATIONARY).remove(KEY_QUALITY_DEGRADED)
                 .apply()
         }
@@ -1121,6 +1152,7 @@ class LocationTrackingService : Service() {
         const val EXTRA_SAVED_COUNT = "saved_count"
         const val EXTRA_PAUSED = "paused"
         const val EXTRA_GEOFENCE_PAUSED = "geofence_paused"
+        const val EXTRA_HIKE_HIGH_ACCURACY = "hike_high_accuracy"
         const val EXTRA_CURRENT_LAT = "current_lat"
         const val EXTRA_CURRENT_LNG = "current_lng"
         const val EXTRA_CURRENT_TIME = "current_time"
@@ -1139,6 +1171,8 @@ class LocationTrackingService : Service() {
         const val KEY_SESSION = "session_segment"
         const val KEY_HEARTBEAT = "service_heartbeat"
         const val KEY_PAUSED_ZONE = "paused_geofence_id"
+        /** 徒步高精度会话开关（仅当前记录会话有效，停止记录时清除）。 */
+        const val KEY_HIKE_HIGH_ACCURACY = "hike_high_accuracy_active"
         /** 仅用于兼容旧版本遗留的暂停标记；恢复时自动转为持续记录并清除。 */
         const val KEY_USER_PAUSED = "user_paused"
         /** 用户主动点击停止后的持久标记：重新打开应用/权限回调不得自动开始新记录，仅显式 START 清除。 */
@@ -1155,6 +1189,9 @@ class LocationTrackingService : Service() {
         const val KEY_QUALITY_DEGRADED = "sampling_quality_degraded"
         const val KEY_PROVIDER_UNAVAILABLE = "provider_unavailable"
         const val ACTION_START = GpsTrackerFeature.ACTION_START
+        const val ACTION_START_HIKE = GpsTrackerFeature.ACTION_START_HIKE
+        const val ACTION_SET_HIKE = GpsTrackerFeature.ACTION_SET_HIKE
+        const val EXTRA_HIKE_ENABLED = GpsTrackerFeature.EXTRA_HIKE_ENABLED
         const val ACTION_RECONFIGURE = GpsTrackerFeature.ACTION_RECONFIGURE
         const val ACTION_LANGUAGE_CHANGED = "com.timelinevoyager.app.action.LANGUAGE_CHANGED"
         const val ACTION_DEBUG_MARK = GpsTrackerFeature.ACTION_DEBUG_MARK

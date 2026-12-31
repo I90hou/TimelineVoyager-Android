@@ -14,6 +14,8 @@ import kotlinx.coroutines.CoroutineScope
 interface GpsTrackerFeature {
     val trackingActive: Boolean
     val geofencePaused: Boolean
+    val providerUnavailable: Boolean
+    val hikeHighAccuracyActive: Boolean
     val savedCount: Int
     val lastFixTime: Long
     val samplingLabel: String
@@ -25,7 +27,6 @@ interface GpsTrackerFeature {
     val maxAccuracyMeters: Int
     val profileId: String
     val samplingMode: String
-    val highAccuracyMode: Boolean
     val zones: List<SpeedZone>
 
     fun refreshStatus()
@@ -41,10 +42,9 @@ interface GpsTrackerFeature {
         accuracy: Int,
         profileId: String
     )
-    fun saveDynamicSettings(
-        zones: List<SpeedZone>,
-        highAccuracyMode: Boolean
-    ): List<String>
+    fun saveDynamicSettings(zones: List<SpeedZone>): List<String>
+    /** 地图一键入口：未记录时开启徒步高精度记录；记录中则切换当前会话的徒步高精度状态。 */
+    fun toggleHighAccuracyHike()
     fun hasBackgroundLocationPermission(): Boolean
     fun hasNotificationPermission(): Boolean
     fun isIgnoringBatteryOptimizations(): Boolean
@@ -57,6 +57,9 @@ interface GpsTrackerFeature {
         const val ACTION_RECONFIGURE = "com.timelinevoyager.app.action.RECONFIGURE_GPS_TRACKING"
         const val ACTION_DEBUG_MARK = "com.timelinevoyager.app.action.DEBUG_MARK_GPS_TRACKING"
         const val ACTION_RESTORE = "com.timelinevoyager.app.action.RESTORE_GPS_TRACKING"
+        const val ACTION_START_HIKE = "com.timelinevoyager.app.action.START_HIKE_HIGH_ACCURACY"
+        const val ACTION_SET_HIKE = "com.timelinevoyager.app.action.SET_HIKE_HIGH_ACCURACY"
+        const val EXTRA_HIKE_ENABLED = "hike_high_accuracy_enabled"
 
         /** 打开/回到应用时的自动记录决策：用户主动 STOP 后保持停止，恢复已有会话，否则首次自动开始。 */
         fun resolveOpenAction(

@@ -26,7 +26,6 @@ object ConfigBackup {
             .put("minDistanceMeters", settings.gpsMinDistanceMeters)
             .put("maxAccuracyMeters", settings.gpsMaxAccuracyMeters)
             .put("samplingMode", settings.gpsSamplingMode)
-            .put("highAccuracyMode", settings.gpsHighAccuracyMode)
             .put("zonesJson", settings.gpsZonesJson)
         val lineRules = JSONObject()
             .put("presetId", settings.linePresetId)

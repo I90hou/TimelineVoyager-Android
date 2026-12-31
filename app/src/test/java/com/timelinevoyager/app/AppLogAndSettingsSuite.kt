@@ -162,7 +162,6 @@ class AppLogAndSettingsSuite {
         assertEquals(10, s.gpsMinDistanceMeters)
         assertEquals(100, s.gpsMaxAccuracyMeters)
         assertEquals("dynamic", s.gpsSamplingMode)
-        assertFalse(s.gpsHighAccuracyMode)
         assertEquals("h3", s.heatLastMode)
         assertEquals("off", s.localImportFreq)
         assertEquals("08:30", s.localImportTime)
@@ -190,10 +189,10 @@ class AppLogAndSettingsSuite {
         assertEquals(1000, bad.gpsMaxAccuracyMeters)
         assertEquals(SamplingZones.defaults(), bad.gpsZonesJson.let { SamplingZones.fromStored(it) })
 
-        // 高精度与模式映射
-        bad.gpsHighAccuracyMode = true
+        // 徒步高精度为会话级状态，设置层默认关闭；保留旧版高精度开关键也会被清理
+        bad.gpsSamplingMode = "dynamic"
         val cfg = bad.gpsSamplingConfig()
-        assertTrue(cfg.highAccuracyMode)
+        assertFalse(cfg.hikeHighAccuracyMode)
         assertEquals(SamplingMode.DYNAMIC, cfg.mode)
         assertFalse(cfg.fixedPreferGpsProvider)
         bad.gpsSamplingMode = "fixed"

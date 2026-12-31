@@ -59,7 +59,8 @@ data class SamplingStrategy(
 data class DynamicSamplingConfig(
     val mode: SamplingMode = SamplingMode.DYNAMIC,
     val zones: List<SpeedZone> = SamplingZones.defaults(),
-    val highAccuracyMode: Boolean = false,
+    /** 徒步高精度会话开关（仅会话期生效，不随设置持久化）。 */
+    val hikeHighAccuracyMode: Boolean = false,
     val fixedProfileId: String = "balanced",
     val fixedIntervalSeconds: Int = 10,
     val fixedMinDistanceMeters: Int = 10,
@@ -71,9 +72,17 @@ data class DynamicSamplingConfig(
 
     val highAccuracyStrategy: SamplingStrategy
         get() = SamplingStrategy(
-            id = "high_accuracy", label = "高精度模式",
+            id = "high_accuracy", label = "高精度",
             intervalSeconds = 5, minDistanceMeters = 0, maxAccuracyMeters = 50,
             preferGpsProvider = false // fused 优先：后台/锁屏由系统统一调度，GPS 作为回退
+        )
+
+    /** 徒步高精度会话中的静止策略：仍保持高精度，但降频到 30 秒。 */
+    val hikeStationaryStrategy: SamplingStrategy
+        get() = SamplingStrategy(
+            id = "stationary", label = "静止",
+            intervalSeconds = 30, minDistanceMeters = 0, maxAccuracyMeters = highAccuracyStrategy.maxAccuracyMeters,
+            preferGpsProvider = false
         )
 
     fun zoneStrategy(index: Int): SamplingStrategy {
@@ -136,6 +145,7 @@ data class DynamicSamplingConfig(
         get() = maxOf(
             safeZones.maxOf { it.maxAccuracyMeters },
             highAccuracyStrategy.maxAccuracyMeters,
+            if (hikeHighAccuracyMode) hikeStationaryStrategy.maxAccuracyMeters else 0,
             if (mode == SamplingMode.FIXED) fixedStrategy().maxAccuracyMeters else 0
         )
 }

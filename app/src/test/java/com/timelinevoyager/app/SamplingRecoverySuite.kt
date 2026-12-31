@@ -252,7 +252,7 @@ class SamplingRecoverySuite {
         assertEquals(FixOutcome.REJECTED, dFixedTooWide.outcome)
         assertTrue(dFixedTooWide.reasons.contains("accuracy_exceeds_max_limit"))
 
-        val highConfig = DynamicSamplingConfig(highAccuracyMode = true)
+        val highConfig = DynamicSamplingConfig(hikeHighAccuracyMode = true)
         val dHighOk = engine.advanceFix(baseState(), highConfig, fix(5.0, accuracy = 50.0), baseMs + 5_500).decision
         assertEquals(FixOutcome.ACCEPTED, dHighOk.outcome)
         assertEquals("high_accuracy", dHighOk.strategy.id)

@@ -24,7 +24,9 @@ class SettingsStore(context: Context) {
                 key == "local_import_uri" ||
                 key == "local_import_name" ||
                 key == "local_export_uri" ||
-                key == "local_export_name"
+                key == "local_export_name" ||
+                // 旧版设置页持久化的高精度开关已移除，徒步高精度改为会话级地图一键开关，不继承旧值。
+                key == "gps_high_accuracy_mode"
         }
         if (removed.isNotEmpty()) {
             prefs.edit().apply { removed.forEach { remove(it) } }.apply()
@@ -90,11 +92,6 @@ class SettingsStore(context: Context) {
         get() = prefs.getString("gps_sampling_mode", "dynamic")?.takeIf { it == "dynamic" || it == "fixed" } ?: "dynamic"
         set(v) { prefs.edit().putString("gps_sampling_mode", if (v == "fixed") "fixed" else "dynamic").apply() }
 
-    /** 用户主动启用的高精度模式：覆盖速度区间与静止降频，固定 5 秒 / 0 米 / 50 米并优先 GPS。 */
-    var gpsHighAccuracyMode: Boolean
-        get() = prefs.getBoolean("gps_high_accuracy_mode", false)
-        set(v) { prefs.edit().putBoolean("gps_high_accuracy_mode", v).apply() }
-
     /** 动态速度区间 JSON；读取时校验失败会回退默认配置，避免损坏配置导致服务崩溃。 */
     var gpsZonesJson: String
         get() = prefs.getString("gps_zones_json", "") ?: ""
@@ -105,7 +102,6 @@ class SettingsStore(context: Context) {
             mode = if (gpsSamplingMode == "fixed") com.timelinevoyager.app.domain.SamplingMode.FIXED
                 else com.timelinevoyager.app.domain.SamplingMode.DYNAMIC,
             zones = com.timelinevoyager.app.domain.SamplingZones.fromStored(gpsZonesJson),
-            highAccuracyMode = gpsHighAccuracyMode,
             fixedProfileId = gpsProfileId,
             fixedIntervalSeconds = gpsIntervalSeconds,
             fixedMinDistanceMeters = gpsMinDistanceMeters,

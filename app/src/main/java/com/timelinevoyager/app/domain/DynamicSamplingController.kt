@@ -153,8 +153,10 @@ class DynamicSamplingController(
         }
         val lastIndex = newConfig.safeZones.lastIndex
         var next = state.copy(currentZoneIndex = state.currentZoneIndex.coerceIn(0, lastIndex))
-        val fixedLike = newConfig.mode == SamplingMode.FIXED || newConfig.highAccuracyMode
-        if (fixedLike) {
+        // 固定档位与徒步高精度会话切换时，旧的静止/探测状态不再适用。
+        val resetStationary = newConfig.mode == SamplingMode.FIXED ||
+            (newConfig.hikeHighAccuracyMode != oldConfig.hikeHighAccuracyMode)
+        if (resetStationary) {
             next = next.copy(
                 stationary = false,
                 stationarySinceMs = 0L,
@@ -252,7 +254,7 @@ class DynamicSamplingController(
             return qualityReject(next, fix, nowMs, listOf("accuracy_exceeds_max_limit"), journal, config)
         }
 
-        val fixedLike = config.mode == SamplingMode.FIXED || config.highAccuracyMode
+        val fixedLike = config.mode == SamplingMode.FIXED || config.hikeHighAccuracyMode
 
         // 3) Gate A：观察资格门控。失败时只累计质量统计，不推进速度/静止/候选/接受状态。
         val gateARawEstimate = estimateRawSpeed(fix, next.lastAccepted, relocationConfirmed = false)
@@ -343,11 +345,11 @@ class DynamicSamplingController(
         val smoothedForDecision = if (speedReliable) smoothed else null
         if (raw != null) next = next.copy(speedHistory = tentativeHistory)
 
-        // 6) 静止识别（动态模式且未启用高精度模式）
+        // 6) 静止识别（动态模式；徒步高精度会话同样识别静止，但静止后仅降频到 30 秒且不参与速度区间切换）
         var enteredStationary = false
         var exitedStationary = false
         var zoneChanged = false
-        if (!fixedLike) {
+        if (!fixedLike || config.hikeHighAccuracyMode) {
             val detPrev = StationaryDetectorState(
                 active = next.stationary,
                 sinceMs = next.stationarySinceMs,
@@ -385,7 +387,7 @@ class DynamicSamplingController(
             enteredStationary = det.entered
             exitedStationary = det.exited
             if (exitedStationary) {
-                if (speedReliable && smoothed != null) {
+                if (!config.hikeHighAccuracyMode && speedReliable && smoothed != null) {
                     val newZone = SamplingZones.zoneIndexForSpeed(zones, smoothed)
                     if (newZone != next.currentZoneIndex) zoneChanged = true
                     next = next.copy(currentZoneIndex = newZone)
@@ -406,7 +408,7 @@ class DynamicSamplingController(
 
         // 7) 速度区间切换：迟滞 + 连续样本确认；质量恶化期间冻结切档。
         // candidate/probe/lastSwitch 统一使用命令传入的 nowMs，与 Tick/requestStrategy 共用时间基准。
-        if (config.mode == SamplingMode.DYNAMIC && !config.highAccuracyMode && !next.stationary) {
+        if (config.mode == SamplingMode.DYNAMIC && !config.hikeHighAccuracyMode && !next.stationary) {
             if (speedReliable && smoothed != null && !next.qualityDegraded) {
                 val target = targetZoneIndex(zones, next.currentZoneIndex, smoothed)
                 if (target != next.currentZoneIndex) {
@@ -669,7 +671,7 @@ class DynamicSamplingController(
         val zones = cfg.safeZones
         return when {
             cfg.mode == SamplingMode.FIXED -> cfg.fixedStrategy()
-            cfg.highAccuracyMode -> cfg.highAccuracyStrategy
+            cfg.hikeHighAccuracyMode -> if (s.stationary) cfg.hikeStationaryStrategy else cfg.highAccuracyStrategy
             s.stationary -> cfg.stationaryStrategy
             else -> cfg.zoneStrategy(s.currentZoneIndex.coerceIn(0, zones.lastIndex))
         }
@@ -677,7 +679,13 @@ class DynamicSamplingController(
 
     private fun requestStrategyFor(s: SamplingRuntimeState, cfg: DynamicSamplingConfig, nowMs: Long): SamplingStrategy {
         val active = activeStrategyFor(s, cfg)
-        if (cfg.mode != SamplingMode.DYNAMIC || cfg.highAccuracyMode) return active
+        if (cfg.mode != SamplingMode.DYNAMIC) return active
+        if (cfg.hikeHighAccuracyMode) {
+            // 徒步高精度静止期间，第一点疑似移动即临时恢复 5 秒高精度确认，确认后回到正常高精度移动档位。
+            return if (s.stationary && s.stationaryExitCount > 0) {
+                cfg.highAccuracyStrategy.copy(id = "hike_probe", isProbe = true)
+            } else active
+        }
         val zones = cfg.safeZones
         if (s.stationary) {
             // 静置期间若出现疑似移动样本，短暂提高采样频率确认是否退出静止

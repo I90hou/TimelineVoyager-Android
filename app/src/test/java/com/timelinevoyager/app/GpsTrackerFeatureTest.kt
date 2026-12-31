@@ -51,12 +51,19 @@ class GpsTrackerFeatureTest {
     }
 
     @Test fun featureInterfacePersistsSamplingSettingsAndReportsStatus() {
-        val feature = FeatureRegistry.createGpsTracker(host, enabled = true)!!
-        assertTrue(feature.saveDynamicSettings(SamplingZones.defaults(), highAccuracyMode = true).isEmpty())
+        app.getSharedPreferences("tv_native_prefs", Context.MODE_PRIVATE).edit()
+            .putBoolean("gps_high_accuracy_mode", true)
+            .commit()
         val saved = SettingsStore(app)
         assertEquals("dynamic", saved.gpsSamplingMode)
-        assertTrue(saved.gpsHighAccuracyMode)
+        assertFalse(
+            "旧版持久化的高精度开关不应被继承",
+            app.getSharedPreferences("tv_native_prefs", Context.MODE_PRIVATE).contains("gps_high_accuracy_mode")
+        )
+        val feature = FeatureRegistry.createGpsTracker(host, enabled = true)!!
+        assertTrue(feature.saveDynamicSettings(SamplingZones.defaults()).isEmpty())
         assertEquals("dynamic", feature.samplingMode)
-        assertTrue(feature.highAccuracyMode)
+        assertFalse(feature.hikeHighAccuracyActive)
+        assertFalse(feature.providerUnavailable)
     }
 }

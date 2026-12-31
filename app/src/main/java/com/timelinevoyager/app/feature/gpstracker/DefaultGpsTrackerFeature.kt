@@ -38,6 +38,10 @@ class DefaultGpsTrackerFeature(
         private set
     override var geofencePaused by mutableStateOf(false)
         private set
+    override var providerUnavailable by mutableStateOf(false)
+        private set
+    override var hikeHighAccuracyActive by mutableStateOf(false)
+        private set
     override var savedCount by mutableStateOf(0)
         private set
     override var lastFixTime by mutableStateOf(0L)
@@ -58,8 +62,6 @@ class DefaultGpsTrackerFeature(
     override var maxAccuracyMeters by mutableStateOf(settings.gpsMaxAccuracyMeters)
         private set
     override var samplingMode by mutableStateOf(settings.gpsSamplingMode)
-        private set
-    override var highAccuracyMode by mutableStateOf(settings.gpsHighAccuracyMode)
         private set
     override var zones by mutableStateOf(SamplingZones.fromStored(settings.gpsZonesJson))
         private set
@@ -172,7 +174,9 @@ class DefaultGpsTrackerFeature(
         val live = isServiceLive(prefs)
         trackingActive = live
         if (live) startRequestElapsedMs = 0L
-        geofencePaused = prefs.getString(LocationTrackingService.KEY_PAUSED_ZONE, null) != null
+        geofencePaused = live && prefs.getString(LocationTrackingService.KEY_PAUSED_ZONE, null) != null
+        providerUnavailable = live && prefs.getBoolean(LocationTrackingService.KEY_PROVIDER_UNAVAILABLE, false)
+        hikeHighAccuracyActive = live && prefs.getBoolean(LocationTrackingService.KEY_HIKE_HIGH_ACCURACY, false)
         samplingLabel = prefs.getString(LocationTrackingService.KEY_STRATEGY_LABEL, "").orEmpty()
         stationaryDetected = prefs.getBoolean(LocationTrackingService.KEY_STATIONARY, false)
         qualityDegraded = prefs.getBoolean(LocationTrackingService.KEY_QUALITY_DEGRADED, false)
@@ -190,6 +194,8 @@ class DefaultGpsTrackerFeature(
         trackingActive = intent.getBooleanExtra(LocationTrackingService.EXTRA_ACTIVE, false)
         if (trackingActive) startRequestElapsedMs = 0L
         geofencePaused = intent.getBooleanExtra(LocationTrackingService.EXTRA_GEOFENCE_PAUSED, false)
+        providerUnavailable = intent.getBooleanExtra(LocationTrackingService.EXTRA_PROVIDER_UNAVAILABLE, false)
+        hikeHighAccuracyActive = intent.getBooleanExtra(LocationTrackingService.EXTRA_HIKE_HIGH_ACCURACY, false)
         samplingLabel = intent.getStringExtra(LocationTrackingService.EXTRA_STRATEGY_LABEL).orEmpty()
         stationaryDetected = intent.getBooleanExtra(LocationTrackingService.EXTRA_STATIONARY, false)
         qualityDegraded = intent.getBooleanExtra(LocationTrackingService.EXTRA_QUALITY_DEGRADED, false)
@@ -226,23 +232,38 @@ class DefaultGpsTrackerFeature(
         applyReconfigure("已保存「${profileLabel(profileId)}」固定采样配置")
     }
 
-    override fun saveDynamicSettings(
-        zones: List<SpeedZone>,
-        highAccuracyMode: Boolean
-    ): List<String> {
+    override fun saveDynamicSettings(zones: List<SpeedZone>): List<String> {
         val errors = SamplingZones.validate(zones)
         if (errors.isNotEmpty()) return errors
         this.zones = zones
-        this.highAccuracyMode = highAccuracyMode
         samplingMode = "dynamic"
         settings.gpsZonesJson = SamplingZones.toJson(zones)
-        settings.gpsHighAccuracyMode = highAccuracyMode
         settings.gpsSamplingMode = "dynamic"
-        applyReconfigure(
-            if (highAccuracyMode) "已保存高精度模式配置"
-            else "已保存动态采样配置（${zones.size} 个速度区间）"
-        )
+        applyReconfigure("已保存动态采样配置（${zones.size} 个速度区间）")
         return emptyList()
+    }
+
+    override fun toggleHighAccuracyHike() {
+        if (!hasLocationPermission()) {
+            host.showMessage("需要位置权限才能开启徒步高精度记录")
+            return
+        }
+        if (!isServiceLive(prefs)) {
+            requestForegroundAction(GpsTrackerFeature.ACTION_START_HIKE, "已开启徒步高精度记录")
+            return
+        }
+        val enable = !prefs.getBoolean(LocationTrackingService.KEY_HIKE_HIGH_ACCURACY, false)
+        runCatching {
+            context.startService(
+                Intent(context, LocationTrackingService::class.java)
+                    .setAction(GpsTrackerFeature.ACTION_SET_HIKE)
+                    .putExtra(GpsTrackerFeature.EXTRA_HIKE_ENABLED, enable)
+            )
+            hikeHighAccuracyActive = enable
+        }.onFailure {
+            AppLog.e("GpsTracker", "切换徒步高精度失败", it)
+            host.showMessage("切换徒步高精度失败：${it.message ?: "未知错误"}", 4200)
+        }
     }
 
     private fun applyReconfigure(message: String) {

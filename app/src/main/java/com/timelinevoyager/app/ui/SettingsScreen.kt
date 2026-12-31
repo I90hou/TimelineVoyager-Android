@@ -1298,7 +1298,6 @@ private fun GpsTrackingSettingsPage(state: GpsTrackerFeature, onBack: () -> Unit
     // 动态速度区间
     var drafts by remember { mutableStateOf(state.zones.map { it.toZoneDraft() }) }
     var editingZone by remember { mutableStateOf<Int?>(null) }
-    var highAccuracy by remember { mutableStateOf(state.highAccuracyMode) }
     var errors by remember { mutableStateOf<List<String>>(emptyList()) }
     val profiles = listOf(
         Triple("sparse", "低频", Triple(60, 50, 200)),
@@ -1341,11 +1340,6 @@ private fun GpsTrackingSettingsPage(state: GpsTrackerFeature, onBack: () -> Unit
             }
             if (mode == "dynamic") {
                 Text("系统根据实时 GPS 速度在以下区间间自动切换采样策略；区间从 0 km/h 连续覆盖，最后一个区间不设上限作为兜底。", color = TvColors.text3, fontSize = 11.5.sp, lineHeight = 16.sp)
-                Surface(shape = RoundedCornerShape(20.dp), color = TvColors.surface, border = androidx.compose.foundation.BorderStroke(1.dp, TvColors.outline)) {
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        ToggleRow("高精度模式", "开启后固定 5 秒 / 0 米 / 50 米并请求高精度定位，速度区间与静止降频均不生效，仍保留异常过滤。", highAccuracy) { highAccuracy = it }
-                    }
-                }
                 SectionLabel("速度区间（km/h）")
                 drafts.forEachIndexed { index, draft ->
                     val isLast = index == drafts.lastIndex
@@ -1368,7 +1362,7 @@ private fun GpsTrackingSettingsPage(state: GpsTrackerFeature, onBack: () -> Unit
                         modifier = Modifier.weight(1f), shape = RoundedCornerShape(16.dp)
                     ) { Text("添加区间") }
                     TextButton(
-                        onClick = { drafts = SamplingZones.defaults().map { it.toZoneDraft() }; highAccuracy = false; errors = emptyList() },
+                        onClick = { drafts = SamplingZones.defaults().map { it.toZoneDraft() }; errors = emptyList() },
                         modifier = Modifier.weight(1f)
                     ) { Text("恢复默认", color = TvColors.accent) }
                 }
@@ -1392,7 +1386,7 @@ private fun GpsTrackingSettingsPage(state: GpsTrackerFeature, onBack: () -> Unit
                             val validation = SamplingZones.validate(parsed.zones!!)
                             if (validation.isNotEmpty()) errors = validation
                             else {
-                                val saveErrors = state.saveDynamicSettings(parsed.zones, highAccuracy)
+                                val saveErrors = state.saveDynamicSettings(parsed.zones)
                                 if (saveErrors.isEmpty()) onBack() else errors = saveErrors
                             }
                         }

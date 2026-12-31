@@ -113,6 +113,7 @@ import com.timelinevoyager.app.domain.ExplorationConfig
 import com.timelinevoyager.app.domain.HeatMode
 import com.timelinevoyager.app.domain.TimeDimension
 import com.timelinevoyager.app.domain.TimeSelection
+import com.timelinevoyager.app.feature.GpsTrackerFeature
 import org.maplibre.android.maps.MapView
 import java.text.NumberFormat
 import java.time.Instant
@@ -268,7 +269,7 @@ fun MapScreen(state: TvAppState, onOpenSettings: () -> Unit, onRequestGpsPermiss
                     HeatMode.H3 -> HeatLegend()
                     HeatMode.PHOTO -> PhotoHeatLegend(state.mapBright)
                     HeatMode.GPS -> ActivityHeatLegend(state.mapBright)
-                    else -> {}
+                    else -> GpsStatusCapsule(state.gpsTracker)
                 }
                 Spacer(Modifier.weight(1f))
                 AttributionButton { showAttribution = true }
@@ -317,6 +318,26 @@ private fun MapActionButtons(
     modifier: Modifier = Modifier
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val tracker = state.gpsTracker
+        if (tracker != null) {
+            val hikeActive = tracker.trackingActive && tracker.hikeHighAccuracyActive
+            TvPressSurface(
+                onClick = {
+                    if (state.hasGpsPermission()) tracker.toggleHighAccuracyHike()
+                    else onRequestGpsPermission(false)
+                },
+                shape = CircleShape,
+                color = if (hikeActive) TvColors.accent.copy(alpha = 0.24f) else TvColors.surface.copy(alpha = 0.90f),
+                borderColor = if (hikeActive) TvColors.accent else TvColors.outline,
+                modifier = Modifier.size(48.dp).semantics {
+                    contentDescription = if (hikeActive) "关闭徒步高精度记录" else "开启徒步高精度记录"
+                }
+            ) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    HikingGlyph(if (hikeActive) TvColors.accent else TvColors.text, Modifier.size(24.dp))
+                }
+            }
+        }
         TvPressSurface(
             onClick = {
                 if (state.hasGpsPermission()) state.locateCurrentLocation(onPermissionRequired = { onRequestGpsPermission(true) })
@@ -331,7 +352,7 @@ private fun MapActionButtons(
                 CurrentLocationGlyph(TvColors.text, Modifier.size(22.dp))
             }
         }
-        val tracker = state.gpsTracker ?: return@Column
+        if (tracker == null) return@Column
         val active = tracker.trackingActive
         TvPressSurface(
             onClick = {
@@ -364,6 +385,53 @@ private fun MapActionButtons(
 @Composable
 private fun StopGlyph(tint: Color) {
     Box(Modifier.size(14.dp).clip(RoundedCornerShape(3.dp)).background(tint))
+}
+
+/** 扁平徒步图标：头部、前倾躯干、双腿与登山杖，保持与地图其它线性图标一致的视觉语言。 */
+@Composable
+private fun HikingGlyph(tint: Color, modifier: Modifier = Modifier.size(24.dp)) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = (w * 0.085f).coerceAtLeast(1.6f)
+        drawCircle(tint, radius = w * 0.10f, center = Offset(w * 0.56f, h * 0.17f))
+        // 躯干
+        drawLine(tint, Offset(w * 0.53f, h * 0.31f), Offset(w * 0.46f, h * 0.56f), strokeWidth = stroke, cap = StrokeCap.Round)
+        // 前腿与后腿
+        drawLine(tint, Offset(w * 0.46f, h * 0.56f), Offset(w * 0.60f, h * 0.78f), strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.60f, h * 0.78f), Offset(w * 0.58f, h * 0.94f), strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.46f, h * 0.56f), Offset(w * 0.30f, h * 0.78f), strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.30f, h * 0.78f), Offset(w * 0.22f, h * 0.92f), strokeWidth = stroke, cap = StrokeCap.Round)
+        // 手臂与登山杖
+        drawLine(tint, Offset(w * 0.51f, h * 0.36f), Offset(w * 0.72f, h * 0.48f), strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.78f, h * 0.30f), Offset(w * 0.72f, h * 0.94f), strokeWidth = stroke, cap = StrokeCap.Round)
+    }
+}
+
+/** 普通图层底部的只读记录状态胶囊；不提供点击交互。 */
+@Composable
+private fun GpsStatusCapsule(tracker: GpsTrackerFeature?) {
+    if (tracker == null || !tracker.trackingActive) return
+    val (text, dotColor) = when {
+        tracker.geofencePaused -> "暂停中" to Color(0xFFFFB040)
+        tracker.providerUnavailable -> "异常" to Color(0xFFFF5C5C)
+        tracker.hikeHighAccuracyActive -> "高精度记录中" to Color(0xFF4ADE80)
+        else -> "记录中" to Color(0xFF5AC8FF)
+    }
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = TvColors.surface.copy(alpha = 0.90f),
+        border = androidx.compose.foundation.BorderStroke(1.dp, TvColors.outline)
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(dotColor))
+            Spacer(Modifier.width(6.dp))
+            Text(text, color = TvColors.text, fontSize = 12.sp)
+        }
+    }
 }
 
 @Composable

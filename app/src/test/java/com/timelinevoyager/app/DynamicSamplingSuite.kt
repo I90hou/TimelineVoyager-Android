@@ -289,11 +289,10 @@ class DynamicSamplingSuite {
         assertEquals(SamplingZones.defaults(), settings.gpsSamplingConfig().zones)
         val zones = listOf(SpeedZone(0.0, 4.0, 120, 5, 40), SpeedZone(4.0, null, 12, 0, 25))
         settings.gpsSamplingMode = "dynamic"
-        settings.gpsHighAccuracyMode = true
         settings.gpsZonesJson = SamplingZones.toJson(zones)
         val cfg = SettingsStore(context()).gpsSamplingConfig()
         assertEquals(SamplingMode.DYNAMIC, cfg.mode)
-        assertTrue(cfg.highAccuracyMode)
+        assertFalse(cfg.hikeHighAccuracyMode)
         assertEquals(zones, cfg.zones)
         settings.gpsSamplingMode = "fixed"
         settings.gpsProfileId = "precise"
@@ -442,30 +441,47 @@ class DynamicSamplingSuite {
         assertEquals("zone:1", exited!!.strategy.id)
     }
 
-    @Test fun highAccuracyModeOverridesZonesAndStationary() {
-        val cfg = DynamicSamplingConfig(highAccuracyMode = true)
+    @Test fun hikeHighAccuracyUses5sMovingAndStationary30sAfterTwoMinutes() {
+        val cfg = DynamicSamplingConfig(hikeHighAccuracyMode = true)
         val sim = Sim(cfg)
         var last: SamplingDecision? = null
-        repeat(41) { // 200 秒，每 5 秒一次
-            last = sim.fix(0.0, dtSec = 5.0, accuracy = 10.0)
+        repeat(12) { // 移动中：徒步高精度固定 5 秒，不参与速度区间切换
+            last = sim.fix(5.0, dtSec = 5.0, accuracy = 10.0)
         }
         assertFalse(last!!.stationary)
         assertEquals("high_accuracy", last!!.strategy.id)
         assertEquals(5, last!!.strategy.intervalSeconds)
         assertEquals(0, last!!.strategy.minDistanceMeters)
         assertFalse(last!!.strategy.preferGpsProvider) // fused 优先，避免直连 gps 在后台静默
-        assertEquals("high_accuracy", last!!.requestStrategy.id)
-        assertFalse("高精度模式下不应进入静止", sim.decisions.any { it.stationary })
-        // 5 秒档 + 0 米：每个 5 秒回调都保存
-        assertEquals(41, sim.saved.size)
+        assertEquals(0, last!!.zoneIndex) // 不因速度切到其它速度区间
 
-        // 关闭高精度后回到动态采样，静止识别重新生效
-        sim.controller.configure(cfg.copy(highAccuracyMode = false), sim.timeNow())
-        repeat(7) {
+        repeat(26) { // 静止超过 2 分钟（130 秒）后进入静止降频
+            last = sim.fix(0.0, dtSec = 5.0, accuracy = 10.0)
+        }
+        assertTrue(last!!.stationary)
+        assertEquals("stationary", last!!.strategy.id)
+        assertEquals(30, last!!.strategy.intervalSeconds)
+        assertEquals(0, last!!.strategy.minDistanceMeters)
+        assertEquals(30, last!!.requestStrategy.intervalSeconds)
+
+        // 静止后疑似移动：第一点保留静止待确认，但立即临时恢复 5 秒探测
+        val move1 = sim.fix(5.0, dtSec = 30.0, accuracy = 10.0)
+        assertTrue(move1.stationary)
+        assertEquals("hike_probe", move1.requestStrategy.id)
+        assertEquals(5, move1.requestStrategy.intervalSeconds)
+        val move2 = sim.fix(5.0, dtSec = 5.0, accuracy = 10.0)
+        assertFalse(move2.stationary)
+        assertEquals("high_accuracy", move2.strategy.id)
+        assertEquals(5, move2.strategy.intervalSeconds)
+
+        // 关闭徒步高精度后回到动态采样，静止识别重新按普通策略生效
+        sim.controller.configure(cfg.copy(hikeHighAccuracyMode = false), sim.timeNow())
+        repeat(30) {
             last = sim.fix(0.0, dtSec = 30.0, accuracy = 10.0)
         }
         assertTrue(last!!.stationary)
         assertEquals("stationary", last!!.strategy.id)
+        assertEquals(60, last!!.strategy.intervalSeconds)
     }
 
     // ---------------- 切档平滑/迟滞/回退 ----------------
