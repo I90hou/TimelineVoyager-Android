@@ -72,7 +72,7 @@ object AppLog {
     fun e(tag: String, message: String, t: Throwable? = null) = writeInternal("ERROR", tag, message, t)
 
     fun exportFileName(): String =
-        "TimeTrek-logs-${exportFmt.format(LocalDateTime.now())}.txt"
+        "TimelineVoyager-logs-${exportFmt.format(LocalDateTime.now())}.txt"
 
     fun summary(context: Context): LogSummary {
         val app = context.applicationContext
@@ -118,7 +118,7 @@ object AppLog {
                 ?: return false
             out.use { os ->
                 val header = buildString {
-                    append("TimeTrek 诊断日志\n")
+                    append("TimelineVoyager 诊断日志\n")
                     append("导出时间: ${timeFmt.format(LocalDateTime.now())}\n")
                     append("应用版本: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\n")
                     append("设备: ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})\n")

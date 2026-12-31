@@ -340,7 +340,7 @@ private fun LogsPage(state: TvAppState, onBack: () -> Unit) {
                     val text = preview ?: "暂无诊断日志"
                     runCatching {
                         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(ClipData.newPlainText("TimeTrek logs", text))
+                        cm?.setPrimaryClip(ClipData.newPlainText("TimelineVoyager logs", text))
                     }
                     state.showMessage("诊断日志已复制")
                 },
@@ -761,12 +761,12 @@ private fun ImportExportPage(state: TvAppState, onBack: () -> Unit) {
                     }
                     if (manualIncludeConfig) {
                         Text(
-                            "配置数据单独导出为 TimeTrek-config-时间.json，包含应用设置、轨迹规则、采样配置与地理围栏；不含位置记录和 WebDAV 密码。",
+                            "配置数据单独导出为 TimelineVoyager-config-时间.json，包含应用设置、轨迹规则、采样配置与地理围栏；不含位置记录和 WebDAV 密码。",
                             color = TvColors.text3, fontSize = 11.5.sp, lineHeight = 16.sp
                         )
                     }
                     Text(
-                        "位置数据文件名为 TimeTrek-location-时间，配置数据为 TimeTrek-config-时间；两项都选时依次选择两个保存位置。",
+                        "位置数据文件名为 TimelineVoyager-location-时间，配置数据为 TimelineVoyager-config-时间；两项都选时依次选择两个保存位置。",
                         color = TvColors.text3, fontSize = 11.5.sp, lineHeight = 16.sp
                     )
                     Button(
@@ -947,7 +947,7 @@ private fun ImportExportPage(state: TvAppState, onBack: () -> Unit) {
                 ) {
                     ScheduleEditor(
                         title = "导出计划",
-                        description = "定时将本地数据以完整快照导出到本地文件夹或 WebDAV 云端目录；每次写入其下 TimeTrekBackup 子文件夹，不维护增量链，旧备份丢失不会影响后续备份。",
+                        description = "定时将本地数据以完整快照导出到本地文件夹或 WebDAV 云端目录；每次写入其下 TimelineVoyagerBackup 子文件夹，不维护增量链，旧备份丢失不会影响后续备份。",
                         freq = exportFreq, onFreq = { exportFreq = it },
                         time = exportTime, onTime = { exportTime = it },
                         weekday = exportWeekday, onWeekday = { exportWeekday = it },
@@ -978,7 +978,7 @@ private fun ImportExportPage(state: TvAppState, onBack: () -> Unit) {
                         color = TvColors.text3, fontSize = 11.5.sp, lineHeight = 16.sp
                     )
                     Text(
-                        "导出时会自动在所选位置中创建 TimeTrekBackup 子文件夹，并按时间生成新文件。",
+                        "导出时会自动在所选位置中创建 TimelineVoyagerBackup 子文件夹，并按时间生成新文件。",
                         color = TvColors.text3, fontSize = 11.5.sp, lineHeight = 16.sp
                     )
                     if (exportBackend == "webdav") {
@@ -1345,7 +1345,7 @@ private fun folderPickerIntent(): Intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TR
 private fun exportIntent(format: String, kind: String = "location", stamp: String? = null): Intent {
     val ts = stamp ?: DateTimeFormatter.ofPattern("yyyyMMdd-HHmm", Locale.US).format(LocalDateTime.now())
     val ext = ExportFormat.extension(format)
-    val prefix = if (kind == "config") "TimeTrek-config" else "TimeTrek-location"
+    val prefix = if (kind == "config") "TimelineVoyager-config" else "TimelineVoyager-location"
     return Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
         addCategory(Intent.CATEGORY_OPENABLE)
         type = ExportFormat.mime(format)

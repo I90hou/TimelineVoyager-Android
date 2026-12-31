@@ -1,6 +1,6 @@
 # Third-Party Notices / 第三方组件与许可证清单
 
-**TimeTrek Android（原 TimelineVoyager Android）** 以 **GNU General Public License v3.0 (GPL-3.0-only)** 发布，完整许可证见仓库根目录 [`LICENSE`](LICENSE)。本文件列出项目使用的上游源代码、第三方库、内置资源和运行时服务及其许可证；对应许可证全文保存在 [`licenses/`](licenses/) 目录，并随 APK 一并打包在 `assets/` 中。
+**TimelineVoyager Android（原 TimelineVoyager Android）** 以 **GNU General Public License v3.0 (GPL-3.0-only)** 发布，完整许可证见仓库根目录 [`LICENSE`](LICENSE)。本文件列出项目使用的上游源代码、第三方库、内置资源和运行时服务及其许可证；对应许可证全文保存在 [`licenses/`](licenses/) 目录，并随 APK 一并打包在 `assets/` 中。
 
 > 本项目与原始 TimelineVoyager 作者、MapLibre、Uber、OpenFreeMap、OpenMapTiles 等第三方均无官方隶属或背书关系。
 
@@ -38,7 +38,7 @@
 | Uber H3 Android (`com.uber:h3-android`) | 4.6.0 | Apache-2.0 | H3 六边形索引原生库 `libh3-java.so` 与 Java 绑定；https://github.com/uber/h3 、https://github.com/uber/h3-java |
 | AndroidX / Jetpack Compose / Material 3 | 见附录 | Apache-2.0 | Activity、Compose UI/Foundation/Material3、Lifecycle、Core 等 |
 | AndroidX WorkManager (`androidx.work:work-runtime-ktx`, `work-runtime`) | 2.10.0 | Apache-2.0 | 非精确本地定时任务调度、重试、重启恢复；随库合并 `WAKE_LOCK` / `RECEIVE_BOOT_COMPLETED` |
-| AndroidX DocumentFile (`androidx.documentfile:documentfile`) | 1.0.1 | Apache-2.0 | 通过 SAF 访问用户授权的本地文件夹、列出目录、创建 `TimeTrekBackup` 子文件夹与时间戳备份文件 |
+| AndroidX DocumentFile (`androidx.documentfile:documentfile`) | 1.0.1 | Apache-2.0 | 通过 SAF 访问用户授权的本地文件夹、列出目录、创建 `TimelineVoyagerBackup` 子文件夹与时间戳备份文件 |
 | Kotlin stdlib / JetBrains annotations | 2.0.20 / 23.0.0 | Apache-2.0 | Kotlin 运行库与注解 |
 | kotlinx.coroutines | 1.9.0 | Apache-2.0 | 协程 |
 | OkHttp / Okio | 4.12.0 / 3.6.0 | Apache-2.0 | MapLibre 网络请求传递依赖 |

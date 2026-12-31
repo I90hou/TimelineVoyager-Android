@@ -39,7 +39,7 @@ import com.timelinevoyager.app.data.GeofenceZone
 import com.timelinevoyager.app.feature.FeatureRegistry
 import com.timelinevoyager.app.feature.GpsTrackerFeature
 import com.timelinevoyager.app.feature.GpsTrackerHost
-import com.timelinevoyager.app.i18n.TimeTrekLocale
+import com.timelinevoyager.app.i18n.TimelineVoyagerLocale
 import com.timelinevoyager.app.domain.GeofenceGeoJson
 import java.util.UUID
 import com.timelinevoyager.app.diagnostics.AppLog
@@ -129,7 +129,7 @@ class TvAppState(
         private set
     var languageChoice by mutableStateOf(settings.appLanguage)
         private set
-    var languageTag by mutableStateOf(TimeTrekLocale.resolveTag(context))
+    var languageTag by mutableStateOf(TimelineVoyagerLocale.resolveTag(context))
         private set
     var unitSystem by mutableStateOf(settings.unitSystem)
         private set
@@ -1413,11 +1413,11 @@ class TvAppState(
     }
 
     fun setLanguage(choice: String) {
-        val clean = if (choice == TimeTrekLocale.ZH || choice == TimeTrekLocale.EN) choice else TimeTrekLocale.SYSTEM
+        val clean = if (choice == TimelineVoyagerLocale.ZH || choice == TimelineVoyagerLocale.EN) choice else TimelineVoyagerLocale.SYSTEM
         settings.appLanguage = clean
-        TimeTrekLocale.saveChoice(context, clean)
+        TimelineVoyagerLocale.saveChoice(context, clean)
         languageChoice = clean
-        languageTag = TimeTrekLocale.resolveTag(context)
+        languageTag = TimelineVoyagerLocale.resolveTag(context)
         gpsTracker?.onLanguageChanged()
     }
 

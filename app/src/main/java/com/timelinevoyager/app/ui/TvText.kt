@@ -24,7 +24,7 @@ val LocalAppLanguage = compositionLocalOf { "zh" }
 
 /** Localized brand label for Compose chrome. */
 @Composable
-fun localizedBrand(): String = "TimeTrek"
+fun localizedBrand(): String = "TimelineVoyager"
 
 /**
  * Display-layer localized Text. Domain/state strings remain Chinese for storage/test compatibility;

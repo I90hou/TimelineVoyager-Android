@@ -43,7 +43,7 @@ class BackupCloudFeatureSuite {
         settings.webDavUrl = "http://dav.example.test/private"
         settings.webDavUsername = "alice"
         settings.webDavPassword = "s3cret-pass"
-        settings.webDavExportFolderPath = "/TimeTrek/export"
+        settings.webDavExportFolderPath = "/TimelineVoyager/export"
         val fence = GeofenceZone("g1", "公司", 29.5, 106.5, 200, true, true, 1_700_000_000_000L)
         val json = ConfigBackup.build(settings, listOf(fence))
         val text = json.toString()
@@ -55,7 +55,7 @@ class BackupCloudFeatureSuite {
         assertFalse("配置导出不应包含 WebDAV 密码", text.contains("s3cret-pass"))
         assertFalse("配置导出不应包含 WebDAV 用户名", text.contains("alice"))
         assertFalse("配置导出不应包含 WebDAV 地址", text.contains("dav.example.test"))
-        assertFalse("配置导出不应包含云端目录", text.contains("/TimeTrek/export"))
+        assertFalse("配置导出不应包含云端目录", text.contains("/TimelineVoyager/export"))
         assertFalse("配置导出不应包含位置记录", json.has("points"))
         // 不含位置点：只保留围栏经纬度所属的 geofences 数组，不出现任何顶层 points 字段
         assertEquals(setOf("format", "version", "exportedAt", "app", "tracking", "lineRules", "geofences"), json.keys().asSequence().toSet())
@@ -93,7 +93,7 @@ class BackupCloudFeatureSuite {
         settings.webDavUrl = "https://dav.example.test/"
         assertFalse("缺少云端目录时不应视为可执行", WorkScheduler.hasTarget(settings, WorkScheduler.DIRECTION_EXPORT))
 
-        settings.webDavExportFolderPath = "/TimeTrek/export"
+        settings.webDavExportFolderPath = "/TimelineVoyager/export"
         assertTrue(WorkScheduler.hasTarget(settings, WorkScheduler.DIRECTION_EXPORT))
         assertTrue(WorkScheduler.nextTrigger(settings, WorkScheduler.DIRECTION_EXPORT, 1_767_000_000_000L) > 1_767_000_000_000L)
         assertEquals("WebDAV 云端", WorkScheduler.backendLabel(settings, WorkScheduler.DIRECTION_EXPORT))
@@ -103,7 +103,7 @@ class BackupCloudFeatureSuite {
         assertFalse(WorkScheduler.hasTarget(settings, WorkScheduler.DIRECTION_EXPORT))
 
         settings.localImportBackend = "webdav"
-        settings.webDavImportFolderPath = "/TimeTrek/import"
+        settings.webDavImportFolderPath = "/TimelineVoyager/import"
         assertTrue(WorkScheduler.hasTarget(settings, WorkScheduler.DIRECTION_IMPORT))
     }
 }

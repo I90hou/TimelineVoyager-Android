@@ -142,7 +142,7 @@ object Exporters {
 
     fun writeGeoJson(out: OutputStream, db: PointDatabase): ExportWriteResult {
         val writer = BufferedWriter(OutputStreamWriter(out, Charsets.UTF_8), 64 * 1024)
-        writer.write("{\"type\":\"FeatureCollection\",\"name\":\"TimeTrek\",\"exportedAt\":")
+        writer.write("{\"type\":\"FeatureCollection\",\"name\":\"TimelineVoyager\",\"exportedAt\":")
         writer.write(JSONObject.quote(Instant.now().toString()))
         writer.write(",\"features\":[")
         var first = true
@@ -211,8 +211,8 @@ object Exporters {
     fun writeGpx(out: OutputStream, db: PointDatabase): ExportWriteResult {
         val writer = BufferedWriter(OutputStreamWriter(out, Charsets.UTF_8), 64 * 1024)
         writer.write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
-        writer.write("<gpx version=\"1.1\" creator=\"TimeTrek\" xmlns=\"http://www.topografix.com/GPX/1/1\" xmlns:tv=\"urn:timelinevoyager:gpx:extensions\">\n")
-        writer.write("<metadata><name>TimeTrek</name><time>${Instant.now()}</time></metadata>\n")
+        writer.write("<gpx version=\"1.1\" creator=\"TimelineVoyager\" xmlns=\"http://www.topografix.com/GPX/1/1\" xmlns:tv=\"urn:timelinevoyager:gpx:extensions\">\n")
+        writer.write("<metadata><name>TimelineVoyager</name><time>${Instant.now()}</time></metadata>\n")
         var count = 0
         var openTrk = false
         var openSeg = false
@@ -239,7 +239,7 @@ object Exporters {
                     p.kind == KIND_WAYPOINT -> writeGpxPoint(writer, "wpt", p, "")
                     else -> {
                         // 无时间的普通轨迹点：单点轨迹保留为 track 类型，不误标为 waypoint
-                        writer.write("<trk><name>TimeTrek</name><trkseg>\n")
+                        writer.write("<trk><name>TimelineVoyager</name><trkseg>\n")
                         writeGpxPoint(writer, "trkpt", p, "  ")
                         writer.write("</trkseg></trk>\n")
                     }
@@ -248,7 +248,7 @@ object Exporters {
                 val key = p.segment ?: ""
                 if (!openTrk || currentSegKey != key) {
                     closeTrk()
-                    writer.write("<trk><name>TimeTrek</name><trkseg>\n")
+                    writer.write("<trk><name>TimelineVoyager</name><trkseg>\n")
                     openTrk = true
                     openSeg = true
                     currentSegKey = key

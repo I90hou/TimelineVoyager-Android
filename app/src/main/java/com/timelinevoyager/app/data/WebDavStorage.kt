@@ -49,7 +49,7 @@ class WebDavException(message: String, cause: Throwable? = null, val httpCode: I
  * 最小 WebDAV 客户端与 [SyncStorage] 适配：
  * - 使用 Basic Auth；账号口令只保存在本机 SharedPreferences；
  * - 支持 PROPFIND / MKCOL / PUT / GET / DELETE；
- * - 目录 URI 统一使用相对于服务器地址的绝对路径（例如 /TimeTrek/import），
+ * - 目录 URI 统一使用相对于服务器地址的绝对路径（例如 /TimelineVoyager/import），
  *   以便同一套 LocalAutoSync 定时导入/导出逻辑复用于本地 SAF 与 WebDAV。
  */
 class WebDavSyncStorage(
@@ -318,7 +318,7 @@ class WebDavSyncStorage(
             val header = buildString {
                 append(method).append(' ').append(target).append(" HTTP/1.1\r\n")
                 append("Host: ").append(hostHeader).append("\r\n")
-                append("User-Agent: TimeTrek/1.0 (Android)\r\n")
+                append("User-Agent: TimelineVoyager/1.0 (Android)\r\n")
                 append("Accept: */*\r\n")
                 append("Accept-Encoding: identity\r\n")
                 append("Connection: close\r\n")

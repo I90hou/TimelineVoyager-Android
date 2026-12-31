@@ -340,12 +340,12 @@ class MapController(private val context: Context) {
         )
 
         st.addLayer(FillLayer(LAYER_GEOFENCES_FILL, SRC_GEOFENCES).withProperties(
-            PropertyFactory.fillColor(if (brightStyle) Color.rgb(230, 145, 0) else Color.rgb(255, 183, 77)),
-            PropertyFactory.fillOpacity(0.14f),
+            PropertyFactory.fillColor(if (brightStyle) Color.rgb(144, 238, 144) else Color.rgb(168, 230, 168)),
+            PropertyFactory.fillOpacity(0.18f),
             PropertyFactory.fillOutlineColor(Color.TRANSPARENT)
         ))
         st.addLayer(LineLayer(LAYER_GEOFENCES_LINE, SRC_GEOFENCES).withProperties(
-            PropertyFactory.lineColor(if (brightStyle) Color.rgb(230, 145, 0) else Color.rgb(255, 183, 77)),
+            PropertyFactory.lineColor(if (brightStyle) Color.rgb(110, 205, 120) else Color.rgb(152, 226, 154)),
             PropertyFactory.lineOpacity(0.95f),
             PropertyFactory.lineWidth(2.0f),
             PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# TimeTrek GPS Debug 持续日志收集脚本
+# TimelineVoyager GPS Debug 持续日志收集脚本
 # 安全约束：每条 adb 设备命令都显式使用 -s "$SERIAL"，且先校验 ro.serialno == "$HW_SERIAL"。
 set -euo pipefail
 
@@ -8,7 +8,7 @@ ADB="${ADB:-$HOME/Library/Android/sdk/platform-tools/adb}"
 PKG="${PKG:-com.timelinevoyager.app.gpsdev}"
 # 目标手机的硬件序列号必须由调用方通过 TV_DEVICE_SERIAL 显式提供，不写入仓库。
 HW_SERIAL="${TV_DEVICE_SERIAL:-}"
-OUT_ROOT="${TV_DEBUG_LOG_DIR:-$HOME/Documents/TimeTrek-backups/gps-debug-logs}"
+OUT_ROOT="${TV_DEBUG_LOG_DIR:-$HOME/Documents/TimelineVoyager-backups/gps-debug-logs}"
 LATEST_FILE="$OUT_ROOT/latest-run"
 SERIAL=""
 

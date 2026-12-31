@@ -1,10 +1,10 @@
-# TimeTrek Android v1.0 发布说明
+# TimelineVoyager Android v1.0 发布说明
 
-TimeTrek v1.0 是项目统一命名为 **TimeTrek**（中英文统一，不再使用「行时」中文名）后的首个正式版本。本次同时将版本号提升为 `1.0`（`versionCode 20`），并清理旧的 Git 提交历史与 GitHub Release/Tag 历史，以当前代码作为新的起点。
+TimelineVoyager v1.0 是项目统一命名为 **TimelineVoyager** 后的正式版本，版本号为 `1.0`（`versionCode 20`）。
 
 ## 主要更新
 
-- **品牌统一为 TimeTrek**：应用名、通知标题与界面文案统一使用 TimeTrek；暂停时通知显示为「TimeTrek 记录中（暂停中）」，并使用无角标通知。
+- **品牌统一为 TimelineVoyager**：应用名、通知标题与界面文案统一使用 TimelineVoyager；暂停时通知显示为「TimelineVoyager 暂停中」，并使用无角标通知。
 - **应用内语言切换**：设置中新增语言选项，默认跟随系统，可手动选择中文或 English；界面与通知文案全面支持中英文，切换后立即生效。
 - **设置页重构**：菜单顺序调整为「数据」「轨迹」「地图服务」「权限与后台」「语言与单位」，清除本机数据固定在最下方；「GPS 连续记录」更名为「记录配置」；「地理围栏」归入「轨迹」下并置于「记录配置」之前，移除首页围栏图标入口。
 - **速度区间配置**：取消“区间 1 静止”式标题，改为按名称展示的菜单列表，点击进入独立配置页。
@@ -16,15 +16,15 @@ TimeTrek v1.0 是项目统一命名为 **TimeTrek**（中英文统一，不再�
 
 ## 下载与安装
 
-- `TimeTrek-Android-v1.0-arm64-v8a.apk`：主流 arm64 手机（推荐）；
-- `TimeTrek-Android-v1.0-armeabi-v7a.apk`：较旧 32 位 arm 手机；
-- `TimeTrek-Android-v1.0-x86_64.apk` / `TimeTrek-Android-v1.0-x86.apk`：Android 模拟器。
+- `TimelineVoyager-Android-v1.0-arm64-v8a.apk`：主流 arm64 手机（推荐）；
+- `TimelineVoyager-Android-v1.0-armeabi-v7a.apk`：较旧 32 位 arm 手机；
+- `TimelineVoyager-Android-v1.0-x86_64.apk` / `TimelineVoyager-Android-v1.0-x86.apk`：Android 模拟器。
 
 4 个 APK 的包名均为 `com.timelinevoyager.app`，版本为 `versionCode 20` / `versionName 1.0`，使用同一独立 Release 证书签名，可覆盖升级同签名的 v0.16–v0.18 对应 ABI 版本。旧版 debug 签名（v0.15 及更早）不能直接覆盖安装，请先导出完整备份，卸载旧版后再安装并恢复。
 
 ## 其他附件
 
-- `TimeTrek-Android-v1.0-source.zip`：v1.0 对应源码归档；
+- `TimelineVoyager-Android-v1.0-source.zip`：v1.0 对应源码归档；
 - `TimelineVoyager-LICENSE-GPL-3.0.txt`：GPL-3.0 许可证文本；
 - `SHA256SUMS-v1.0.txt`：附件的 SHA-256 校验值。
 

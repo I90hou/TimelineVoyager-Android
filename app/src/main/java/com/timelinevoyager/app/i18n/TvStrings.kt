@@ -6,7 +6,7 @@ import android.content.Context
 import android.content.res.Resources
 
 /** App-level language choice: follow system, Chinese, or English. */
-object TimeTrekLocale {
+object TimelineVoyagerLocale {
     const val SYSTEM = "system"
     const val ZH = "zh"
     const val EN = "en"
@@ -43,7 +43,7 @@ object TimeTrekLocale {
     }
 
     /** Localized brand name shown in notifications and app chrome. */
-    fun brand(context: Context): String = "TimeTrek"
+    fun brand(context: Context): String = "TimelineVoyager"
 
     /** Translate a Chinese display string for non-Compose callers (service, worker, etc.). */
     fun tr(context: Context, zh: String, en: String? = null): String =

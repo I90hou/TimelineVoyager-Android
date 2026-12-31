@@ -66,7 +66,7 @@ object LocalAutoSync {
     const val IMPORT_MODE_FULL = "full"
     const val IMPORT_MODE_INCREMENTAL = "incremental"
 
-    const val BACKUP_SUBDIR_NAME = "TimeTrekBackup"
+    const val BACKUP_SUBDIR_NAME = "TimelinevoyagerBackup"
     /** 旧版备份目录名：新备份不再写入，但保留为兼容标识。 */
     const val LEGACY_BACKUP_SUBDIR_NAME = "TimelinevoyagerBackup"
 
@@ -720,7 +720,7 @@ object LocalAutoSync {
     private fun uniqueBackupName(dir: SyncFolder, format: String, nowMs: Long): String {
         val dt = LocalDateTime.ofInstant(Instant.ofEpochMilli(nowMs), ZoneId.systemDefault())
         val stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS", Locale.US).format(dt)
-        val prefix = if (format == ExportFormat.JSON) "TimeTrek-backup" else "TimeTrek"
+        val prefix = if (format == ExportFormat.JSON) "TimelineVoyager-backup" else "TimelineVoyager"
         val ext = ExportFormat.extension(format)
         var name = "$prefix-$stamp.$ext"
         var index = 2
@@ -742,13 +742,13 @@ object LocalAutoSync {
                 is ParseOutcome.ValidEmpty -> {
                     val meta = outcome.file.metadata
                     val doc = outcome.file.backup
-                    if (meta == null || doc == null) BackupInspection(false, null, "不是 TimeTrek JSON 备份")
+                    if (meta == null || doc == null) BackupInspection(false, null, "不是 TimelineVoyager JSON 备份")
                     else BackupInspection(true, BackupFormat.preview(doc.points, meta), "")
                 }
                 is ParseOutcome.Success -> {
                     val meta = outcome.file.metadata
                     val doc = outcome.file.backup
-                    if (meta == null || doc == null) BackupInspection(false, null, "不是 TimeTrek JSON 备份")
+                    if (meta == null || doc == null) BackupInspection(false, null, "不是 TimelineVoyager JSON 备份")
                     else BackupInspection(true, BackupFormat.preview(doc.points, meta), "")
                 }
             }
@@ -778,7 +778,7 @@ object LocalAutoSync {
                 is ParseOutcome.ValidEmpty -> outcome.file
                 is ParseOutcome.Success -> outcome.file
             }
-            val doc: BackupDocument = file.backup ?: throw IOException("不是 TimeTrek JSON 备份文件")
+            val doc: BackupDocument = file.backup ?: throw IOException("不是 TimelineVoyager JSON 备份文件")
             val meta: BackupMetadata = file.metadata ?: throw IOException("备份缺少元数据")
             if (meta.scope != BackupFormat.FULL) throw IOException("增量备份仅支持合并导入，不能用于完整恢复")
             if (meta.version >= BackupFormat.CHECKSUM_VERSION && !meta.checksumVerified) throw IOException("备份 SHA-256 校验未通过")

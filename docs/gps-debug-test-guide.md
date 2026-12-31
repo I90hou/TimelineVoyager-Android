@@ -31,7 +31,7 @@
 
 - 电脑端实时 logcat：`TVLog`（Debug 包已把 App 诊断日志同步到 logcat）
 - 每 10 秒同步手机端持久日志
-- 输出目录：`~/Documents/TimeTrek-backups/gps-debug-logs/run-时间戳/`
+- 输出目录：`~/Documents/TimelineVoyager-backups/gps-debug-logs/run-时间戳/`
 
 停止：
 
@@ -57,7 +57,7 @@ files/logs/tv-YYYY-MM-DD.log
 ./scripts/gps_debug_collect.sh pull
 ```
 
-输出目录：`~/Documents/TimeTrek-backups/gps-debug-logs/pull-时间戳/`
+输出目录：`~/Documents/TimelineVoyager-backups/gps-debug-logs/pull-时间戳/`
 
 包含：
 

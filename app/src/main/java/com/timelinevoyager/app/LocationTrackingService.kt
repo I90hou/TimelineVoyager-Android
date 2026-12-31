@@ -54,7 +54,7 @@ import com.timelinevoyager.app.domain.SamplingStateCodec
 import com.timelinevoyager.app.domain.SamplingStrategy
 import com.timelinevoyager.app.domain.TrackingLifecycleGate
 import com.timelinevoyager.app.domain.TrackingLifecycleState
-import com.timelinevoyager.app.i18n.TimeTrekLocale
+import com.timelinevoyager.app.i18n.TimelineVoyagerLocale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -851,11 +851,11 @@ class LocationTrackingService : Service() {
     }
 
     private fun buildNotification(): Notification {
-        val brand = TimeTrekLocale.brand(this)
+        val brand = TimelineVoyagerLocale.brand(this)
         val stateText = when (notificationStateKey()) {
-            "unavailable" -> TimeTrekLocale.tr(this, "等待定位服务", "Waiting for location")
-            "paused" -> TimeTrekLocale.tr(this, "暂停中", "Paused")
-            else -> TimeTrekLocale.tr(this, "记录中", "Recording")
+            "unavailable" -> TimelineVoyagerLocale.tr(this, "等待定位服务", "Waiting for location")
+            "paused" -> TimelineVoyagerLocale.tr(this, "暂停中", "Paused")
+            else -> TimelineVoyagerLocale.tr(this, "记录中", "Recording")
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
@@ -921,9 +921,9 @@ class LocationTrackingService : Service() {
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(NotificationManager::class.java)
-            val name = "${TimeTrekLocale.brand(this)} ${TimeTrekLocale.tr(this, "位置记录", "Location tracking")}"
+            val name = "${TimelineVoyagerLocale.brand(this)} ${TimelineVoyagerLocale.tr(this, "位置记录", "Location tracking")}"
             val channel = NotificationChannel(CHANNEL_ID, name, NotificationManager.IMPORTANCE_LOW).apply {
-                description = TimeTrekLocale.tr(this@LocationTrackingService, "GPS 位置记录状态", "GPS location tracking status")
+                description = TimelineVoyagerLocale.tr(this@LocationTrackingService, "GPS 位置记录状态", "GPS location tracking status")
                 setShowBadge(false)
                 setSound(null, null)
                 enableVibration(false)

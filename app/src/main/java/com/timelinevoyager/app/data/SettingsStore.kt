@@ -187,7 +187,7 @@ class SettingsStore(context: Context) {
         get() = prefs.getString("local_import_last_message", "") ?: ""
         set(v) { prefs.edit().putString("local_import_last_message", v).apply() }
 
-    /** 用户通过 SAF 授权的备份根文件夹 tree URI；实际备份写入其下 TimeTrekBackup 子文件夹 */
+    /** 用户通过 SAF 授权的备份根文件夹 tree URI；实际备份写入其下 TimelineVoyagerBackup 子文件夹 */
     var localExportFolderUri: String
         get() = prefs.getString("local_export_folder_uri", "") ?: ""
         set(v) { prefs.edit().putString("local_export_folder_uri", v).apply() }
@@ -274,12 +274,12 @@ class SettingsStore(context: Context) {
         get() = prefs.getString("cloud_webdav_password", "") ?: ""
         set(v) { prefs.edit().putString("cloud_webdav_password", v).apply() }
 
-    /** 云端导入目录（相对服务器地址的绝对路径，如 /TimeTrek/import） */
+    /** 云端导入目录（相对服务器地址的绝对路径，如 /TimelineVoyager/import） */
     var webDavImportFolderPath: String
         get() = prefs.getString("cloud_webdav_import_path", "") ?: ""
         set(v) { prefs.edit().putString("cloud_webdav_import_path", normalizeWebDavPath(v)).apply() }
 
-    /** 云端导出目录（实际备份写入其下 TimeTrekBackup 子目录） */
+    /** 云端导出目录（实际备份写入其下 TimelineVoyagerBackup 子目录） */
     var webDavExportFolderPath: String
         get() = prefs.getString("cloud_webdav_export_path", "") ?: ""
         set(v) { prefs.edit().putString("cloud_webdav_export_path", normalizeWebDavPath(v)).apply() }

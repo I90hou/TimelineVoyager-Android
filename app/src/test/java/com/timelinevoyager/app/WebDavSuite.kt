@@ -199,7 +199,7 @@ class WebDavSuite {
             val root = storage.folder("/")!!
             assertTrue(root.exists)
             assertTrue(root.isDirectory)
-            val trek = root.createDirectory("TimeTrek")
+            val trek = root.createDirectory("TimelineVoyager")
             assertNotNull(trek)
             assertTrue(trek!!.exists)
             val file = trek.createFile("application/json", "点位 a.json")!!
@@ -212,7 +212,7 @@ class WebDavSuite {
             assertEquals("点位 a.json", listed[0].name)
             assertNotNull(root.createDirectory("Empty"))
             val dirs = storage.listEntries("/").filter { it.isDirectory }.map { it.path }.toSet()
-            assertTrue(dirs.contains("/TimeTrek"))
+            assertTrue(dirs.contains("/TimelineVoyager"))
             assertTrue(dirs.contains("/Empty"))
             assertFalse(dirs.contains("/"))
             assertTrue(file.delete())
@@ -255,8 +255,8 @@ class WebDavSuite {
             val storage = WebDavSyncStorage(WebDavConfig(server.url, "user", "pass"))
             val exported = LocalAutoSync.exportNow(context, repo, storage, 1_760_000_100_000L)
             assertTrue(exported.message, exported.ok)
-            val backupKey = server.files.keys.firstOrNull { it.startsWith("/TimeTrekBackup/TimeTrek-backup-") && it.endsWith(".json") }
-            assertNotNull("云端应生成 /TimeTrekBackup/TimeTrek-backup-*.json", backupKey)
+            val backupKey = server.files.keys.firstOrNull { it.startsWith("/TimelinevoyagerBackup/TimelineVoyager-backup-") && it.endsWith(".json") }
+            assertNotNull("云端应生成 /TimelineVoyagerBackup/TimelineVoyager-backup-*.json", backupKey)
             val backupBytes = server.files[backupKey!!]!!
             assertTrue(String(backupBytes, Charsets.UTF_8).contains("\"timelinevoyager-backup\""))
             // 临时文件不应残留

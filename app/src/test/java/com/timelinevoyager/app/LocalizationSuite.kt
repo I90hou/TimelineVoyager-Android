@@ -6,7 +6,7 @@ import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.timelinevoyager.app.data.SettingsStore
-import com.timelinevoyager.app.i18n.TimeTrekLocale
+import com.timelinevoyager.app.i18n.TimelineVoyagerLocale
 import com.timelinevoyager.app.i18n.TvStrings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -53,7 +53,7 @@ class LocalizationSuite {
             "导入完成：新增 12 条，跳过重复 3 条，1 个文件校验失败，2 个文件为空",
             "没有新增数据（3 条重复已跳过）",
             "导入完成：新增 12 条，跳过重复 3 条，跳过无法解析记录 4 条（部分导入）",
-            "已导出 JSON 完整快照：1,234 条记录，回读校验通过（TimeTrekBackup/TimeTrek-backup-20261231-120000-000.json）",
+            "已导出 JSON 完整快照：1,234 条记录，回读校验通过（TimelinevoyagerBackup/TimelineVoyager-backup-20261231-120000-000.json）",
             "已导出 GeoJSON：1,234 条记录（回读校验通过）",
             "完整备份恢复成功：1,234 条点位，原来源/时间/类型/分段/元数据已保留（恢复前数据库已备份）",
             "已恢复空备份并清空本地数据（恢复前数据库已备份）",
@@ -74,7 +74,7 @@ class LocalizationSuite {
             "导入计划：每天 08:30（全量）",
             "备份计划：关闭（仍可手动备份）（JSON（仅新增））",
             "计划时间：2026-12-31 08:00:00",
-            "执行结果：成功 · 已导出 JSON 完整快照：1 条记录，回读校验通过（TimeTrekBackup/x.json）",
+            "执行结果：成功 · 已导出 JSON 完整快照：1 条记录，回读校验通过（TimelinevoyagerBackup/x.json）",
             "导出时间：2026-12-31T08:00:00Z\n记录数：12 条\n类型：track 12\n时间范围：2026-01-01 08:00 ~ 2026-12-31 08:00\n原始备份版本：v3 · full\n完整性：SHA-256 摘要校验通过\n恢复将整体替换本地数据（保留来源、时间、类型、分段与元数据），并在替换前自动备份当前数据库。",
             "校验失败：文件解析失败\n本地数据未修改。",
             "GPX XML 不完整或格式错误：unexpected end",
@@ -93,7 +93,7 @@ class LocalizationSuite {
             "亚洲 · 中国及东亚",
             "周六 08:30",
             "GPL-3.0 开源 · 原生分支 · 0.18",
-            "TimeTrek 原生版",
+            "TimelineVoyager 原生版",
             "确认 车辆",
             "备份恢复 2026-12-31T12:00:00Z",
             "增量导入未完成：1 个文件失败；失败 fileA：文件解析失败；fileB（与此前失败内容相同，已跳过重试）；fileC：文件解析失败 等 4 项",
@@ -113,16 +113,16 @@ class LocalizationSuite {
         val context: Context = ApplicationProvider.getApplicationContext()
         context.getSharedPreferences("tv_native_prefs", Context.MODE_PRIVATE).edit().clear().commit()
         val settings = SettingsStore(context)
-        assertEquals(TimeTrekLocale.SYSTEM, settings.appLanguage)
-        settings.appLanguage = TimeTrekLocale.EN
-        assertEquals(TimeTrekLocale.EN, SettingsStore(context).appLanguage)
-        assertEquals(TimeTrekLocale.EN, TimeTrekLocale.resolveTag(context))
-        assertEquals("TimeTrek", TimeTrekLocale.brand(context))
-        settings.appLanguage = TimeTrekLocale.ZH
-        assertEquals(TimeTrekLocale.ZH, TimeTrekLocale.resolveTag(context))
-        assertEquals("TimeTrek", TimeTrekLocale.brand(context))
-        settings.appLanguage = TimeTrekLocale.SYSTEM
-        assertEquals(TimeTrekLocale.SYSTEM, SettingsStore(context).appLanguage)
-        assertTrue(TimeTrekLocale.resolveTag(context) == TimeTrekLocale.ZH || TimeTrekLocale.resolveTag(context) == TimeTrekLocale.EN)
+        assertEquals(TimelineVoyagerLocale.SYSTEM, settings.appLanguage)
+        settings.appLanguage = TimelineVoyagerLocale.EN
+        assertEquals(TimelineVoyagerLocale.EN, SettingsStore(context).appLanguage)
+        assertEquals(TimelineVoyagerLocale.EN, TimelineVoyagerLocale.resolveTag(context))
+        assertEquals("TimelineVoyager", TimelineVoyagerLocale.brand(context))
+        settings.appLanguage = TimelineVoyagerLocale.ZH
+        assertEquals(TimelineVoyagerLocale.ZH, TimelineVoyagerLocale.resolveTag(context))
+        assertEquals("TimelineVoyager", TimelineVoyagerLocale.brand(context))
+        settings.appLanguage = TimelineVoyagerLocale.SYSTEM
+        assertEquals(TimelineVoyagerLocale.SYSTEM, SettingsStore(context).appLanguage)
+        assertTrue(TimelineVoyagerLocale.resolveTag(context) == TimelineVoyagerLocale.ZH || TimelineVoyagerLocale.resolveTag(context) == TimelineVoyagerLocale.EN)
     }
 }
