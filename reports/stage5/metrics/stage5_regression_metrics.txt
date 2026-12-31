@@ -1,0 +1,40 @@
+[11066519] STAGE5_MEM_ROUND n=20000 round=1 band=world valid=20000 beforeBudget=19999 features=19999 effAggM=0.0 jsonBytes=2279927 renderMs=66 rss=175968KB totalW=333.3167
+[11066572] STAGE5_MEM_ROUND n=20000 round=1 band=region valid=20000 beforeBudget=19999 features=19999 effAggM=0.0 jsonBytes=2279927 renderMs=51 rss=176788KB totalW=333.3167
+[11066612] STAGE5_MEM_ROUND n=20000 round=1 band=city valid=20000 beforeBudget=19999 features=19999 effAggM=0.0 jsonBytes=2279927 renderMs=40 rss=183572KB totalW=333.3167
+[11066658] STAGE5_MEM_ROUND n=20000 round=1 band=street valid=20000 beforeBudget=19999 features=19999 effAggM=0.0 jsonBytes=2279927 renderMs=46 rss=181968KB totalW=333.3167
+[11067854] STAGE5_MEM_ROUND n=20000 round=2 band=world valid=20000 beforeBudget=19999 features=19999 effAggM=0.0 jsonBytes=2279927 renderMs=41 rss=191276KB totalW=333.3167
+[11067897] STAGE5_MEM_ROUND n=20000 round=2 band=region valid=20000 beforeBudget=19999 features=19999 effAggM=0.0 jsonBytes=2279927 renderMs=43 rss=180964KB totalW=333.3167
+[11067933] STAGE5_MEM_ROUND n=20000 round=2 band=city valid=20000 beforeBudget=19999 features=19999 effAggM=0.0 jsonBytes=2279927 renderMs=35 rss=187748KB totalW=333.3167
+[11067977] STAGE5_MEM_ROUND n=20000 round=2 band=street valid=20000 beforeBudget=19999 features=19999 effAggM=0.0 jsonBytes=2279927 renderMs=43 rss=181916KB totalW=333.3167
+[11069161] STAGE5_MEM_ROUND n=20000 round=3 band=world valid=20000 beforeBudget=19999 features=19999 effAggM=0.0 jsonBytes=2279927 renderMs=42 rss=191192KB totalW=333.3167
+[11069204] STAGE5_MEM_ROUND n=20000 round=3 band=region valid=20000 beforeBudget=19999 features=19999 effAggM=0.0 jsonBytes=2279927 renderMs=42 rss=180900KB totalW=333.3167
+[11069239] STAGE5_MEM_ROUND n=20000 round=3 band=city valid=20000 beforeBudget=19999 features=19999 effAggM=0.0 jsonBytes=2279927 renderMs=35 rss=187684KB totalW=333.3167
+[11069283] STAGE5_MEM_ROUND n=20000 round=3 band=street valid=20000 beforeBudget=19999 features=19999 effAggM=0.0 jsonBytes=2279927 renderMs=43 rss=182396KB totalW=333.3167
+[11069893] STAGE5_MEM_SUMMARY n=20000 rounds=3 rss0=170600KB peak=191276KB end=182396KB deltaPeak=20676KB deltaEnd=11796KB maxFeatures=19999 maxJsonBytes=2279927 minTotalWeight=333.3166666666922
+[11073508] STAGE5_MEM_ROUND n=50000 round=1 band=world valid=50000 beforeBudget=49999 features=60 effAggM=800.0 jsonBytes=6881 renderMs=99 rss=183184KB totalW=833.3167
+[11073614] STAGE5_MEM_ROUND n=50000 round=1 band=region valid=50000 beforeBudget=49999 features=317 effAggM=150.0 jsonBytes=36179 renderMs=106 rss=186560KB totalW=833.3167
+[11073619] STAGE5_MEM_ROUND n=50000 round=1 band=city valid=50000 beforeBudget=49999 features=2428 effAggM=20.0 jsonBytes=276833 renderMs=4 rss=187328KB totalW=833.3167
+[11073734] STAGE5_MEM_ROUND n=50000 round=1 band=street valid=50000 beforeBudget=49999 features=6250 effAggM=8.0 jsonBytes=712541 renderMs=115 rss=193632KB totalW=833.3167
+[11076745] STAGE5_MEM_ROUND n=50000 round=2 band=world valid=50000 beforeBudget=49999 features=60 effAggM=800.0 jsonBytes=6881 renderMs=98 rss=200788KB totalW=833.3167
+[11076846] STAGE5_MEM_ROUND n=50000 round=2 band=region valid=50000 beforeBudget=49999 features=317 effAggM=150.0 jsonBytes=36179 renderMs=101 rss=190656KB totalW=833.3167
+[11076851] STAGE5_MEM_ROUND n=50000 round=2 band=city valid=50000 beforeBudget=49999 features=2428 effAggM=20.0 jsonBytes=276833 renderMs=5 rss=191552KB totalW=833.3167
+[11076966] STAGE5_MEM_ROUND n=50000 round=2 band=street valid=50000 beforeBudget=49999 features=6250 effAggM=8.0 jsonBytes=712541 renderMs=114 rss=195932KB totalW=833.3167
+[11079994] STAGE5_MEM_ROUND n=50000 round=3 band=world valid=50000 beforeBudget=49999 features=60 effAggM=800.0 jsonBytes=6881 renderMs=99 rss=182520KB totalW=833.3167
+[11080096] STAGE5_MEM_ROUND n=50000 round=3 band=region valid=50000 beforeBudget=49999 features=317 effAggM=150.0 jsonBytes=36179 renderMs=102 rss=185692KB totalW=833.3167
+[11080101] STAGE5_MEM_ROUND n=50000 round=3 band=city valid=50000 beforeBudget=49999 features=2428 effAggM=20.0 jsonBytes=276833 renderMs=4 rss=186588KB totalW=833.3167
+[11080217] STAGE5_MEM_ROUND n=50000 round=3 band=street valid=50000 beforeBudget=49999 features=6250 effAggM=8.0 jsonBytes=712541 renderMs=116 rss=192788KB totalW=833.3167
+[11080825] STAGE5_MEM_SUMMARY n=50000 rounds=3 rss0=180300KB peak=200660KB end=192788KB deltaPeak=20360KB deltaEnd=12488KB maxFeatures=6250 maxJsonBytes=712541 minTotalWeight=833.3166666666297
+[11087456] GPS_CENTER lat=29.547127 lng=106.452511 tracks=57052
+[11090894] BUFFER start key=GPS|year=ALL|band=street|z=13.5|v=1|vp=29.5000,29.6000,106.4200,106.4800 computes=2 cache=2 raw=481 bucket=29.5000,29.6000,106.4200,106.4800
+[11092105] BUFFER sameBucket key=GPS|year=ALL|band=street|z=13.5|v=1|vp=29.5000,29.6000,106.4200,106.4800 computes=2 rawBefore=481 rawAfter=392 statsUpdated=true
+[11092914] LRU i=1 key=GPS|year=ALL|band=street|z=13.5|v=1|vp=29.6200,29.7200,106.5400,106.6000 cacheSize=3 computes=3
+[11093722] LRU i=2 key=GPS|year=ALL|band=street|z=13.5|v=1|vp=29.7400,29.8400,106.6600,106.7200 cacheSize=4 computes=4
+[11094528] LRU i=3 key=GPS|year=ALL|band=street|z=13.5|v=1|vp=29.8600,29.9600,106.7800,106.8400 cacheSize=5 computes=5
+[11095339] LRU i=4 key=GPS|year=ALL|band=street|z=13.5|v=1|vp=29.9800,30.0800,106.9000,106.9600 cacheSize=6 computes=6
+[11096145] LRU i=5 key=GPS|year=ALL|band=street|z=13.5|v=1|vp=30.1000,30.2000,107.0200,107.0800 cacheSize=7 computes=7
+[11096955] LRU i=6 key=GPS|year=ALL|band=street|z=13.5|v=1|vp=30.2200,30.3200,107.1400,107.2000 cacheSize=8 computes=8
+[11097759] LRU i=7 key=GPS|year=ALL|band=street|z=13.5|v=1|vp=30.3400,30.4400,107.2600,107.3200 cacheSize=8 computes=9
+[11098564] LRU i=8 key=GPS|year=ALL|band=street|z=13.5|v=1|vp=30.4600,30.5600,107.3800,107.4400 cacheSize=8 computes=10
+[11098565] LRU summary uniqueKeys=9 cacheSize=8 computes=10
+[11099369] LRU evictedReturn key=GPS|year=ALL|band=street|z=13.5|v=1|vp=29.5000,29.6000,106.4200,106.4800 computes 10->11 cacheSize=8
+[11100615] CANCEL minJsonLen=42 finalCenter=29.827127,106.712511 key=GPS|year=ALL|band=street|z=13.5|v=1|vp=29.7800,29.8800,106.6800,106.7400 expectedVp=29.7800,29.8800,106.6800,106.7400 pending=false

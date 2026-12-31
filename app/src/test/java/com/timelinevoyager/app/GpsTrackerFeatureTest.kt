@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 I90hou and TimelineVoyager Android contributors
+package com.timelinevoyager.app
+
+import android.app.Application
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.timelinevoyager.app.data.SettingsStore
+import com.timelinevoyager.app.domain.SamplingZones
+import com.timelinevoyager.app.feature.FeatureRegistry
+import com.timelinevoyager.app.feature.GpsTrackerHost
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** GPS TRACK 可插拔契约：关闭时返回 null，开启时通过接口完成配置持久化。 */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class GpsTrackerFeatureTest {
+    private lateinit var app: Application
+    private lateinit var host: GpsTrackerHost
+
+    @Before fun setUp() {
+        app = ApplicationProvider.getApplicationContext()
+        app.getSharedPreferences("tv_native_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+        app.getSharedPreferences(LocationTrackingService.STATUS_PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+        host = object : GpsTrackerHost {
+            override val context: Context get() = app
+            override val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            override fun showMessage(text: String, ms: Long) {}
+            override fun onCurrentLocation(lat: Double, lng: Double, timeMs: Long) {}
+            override fun onTrackPointSaved() {}
+        }
+    }
+
+    @Test fun registryReturnsNullWhenPluginDisabledAndInstanceWhenEnabled() {
+        assertNull(FeatureRegistry.createGpsTracker(host, enabled = false))
+        val feature = FeatureRegistry.createGpsTracker(host, enabled = true)
+        assertNotNull(feature)
+        assertFalse(feature!!.trackingActive)
+    }
+
+    @Test fun featureInterfacePersistsSamplingSettingsAndReportsStatus() {
+        val feature = FeatureRegistry.createGpsTracker(host, enabled = true)!!
+        assertTrue(feature.saveDynamicSettings(SamplingZones.defaults(), highAccuracyMode = true).isEmpty())
+        val saved = SettingsStore(app)
+        assertEquals("dynamic", saved.gpsSamplingMode)
+        assertTrue(saved.gpsHighAccuracyMode)
+        assertEquals("dynamic", feature.samplingMode)
+        assertTrue(feature.highAccuracyMode)
+    }
+}

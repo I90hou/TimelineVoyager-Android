@@ -1,0 +1,7 @@
+com.timelinevoyager.app.DataSafetySuite	tests=25	failures=0	errors=0
+com.timelinevoyager.app.domain.AdminBoundarySuite	tests=3	failures=0	errors=0
+com.timelinevoyager.app.domain.ExplorationSuite	tests=1	failures=0	errors=0
+com.timelinevoyager.app.domain.GpsActivityHeatSuite	tests=19	failures=0	errors=0
+com.timelinevoyager.app.domain.HeatCommonSuite	tests=8	failures=0	errors=0
+com.timelinevoyager.app.domain.PhotoHeatSuite	tests=12	failures=0	errors=0
+TOTAL	tests=68	failures=0	errors=0

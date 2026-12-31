@@ -1,0 +1,92 @@
+PROBE size=1264x2578 density=3.0 center=(633,1420) zoom=13.499999999999998
+PROBE base=22,22,30
+PROBE w=0.005 center=46,68,130 diff=170
+PROBE w=0.02 center=74,141,73 diff=214
+PROBE w=0.05 center=185,36,53 diff=200
+PROBE w=0.083333 center=185,36,53 diff=200
+PROBE w=0.15 center=185,36,53 diff=200
+PROBE w=0.30 center=185,36,53 diff=200
+PROBE w=0.60 center=185,36,53 diff=200
+PROBE w=1.000000 center=185,36,53 diff=200
+PROBE2 size=1264x2578 density=3.0 centers=(1520, 1145);(1520, 1145);(1521, 1145);(1521, 1145);(1521, 1145) zoom=1.0
+PROBE2 size=1264x2578 density=3.0 centers=(-1047, 1420);(-207, 1420);(633, 1420);(1473, 1420);(2313, 1420) zoom=13.499999999999998
+PROBE3 size=1264x2578 density=3.0 centers=(138, 1420);(385, 1420);(633, 1420);(880, 1420);(1127, 1420) zoom=13.5
+PROBE3 base=31,31,47 | 31,31,47 | 31,31,47 | 41,38,46 | 31,31,47
+PROBE3 t=400ms cols=32,31,48 | 55,43,102 | 105,148,71 | 189,39,56 | 187,38,57
+PROBE3 t=1200ms cols=32,31,48 | 55,43,102 | 105,148,71 | 189,39,56 | 187,38,57
+PROBE3 t=2500ms cols=32,31,48 | 55,43,102 | 105,148,71 | 189,39,56 | 187,38,57
+PROBE3 t=5000ms cols=32,31,48 | 55,43,102 | 105,148,71 | 189,39,56 | 187,38,57
+PROBE3 t=9000ms cols=32,31,48 | 55,43,102 | 105,148,71 | 189,39,56 | 187,38,57
+PROBE4 expr=["interpolate", ["linear"], ["heatmap-density"], 0.0, ["rgba", 0.0, 0.0, 0.0, 0.0], 0.0352, ["rgba", 106.0, 62.0, 200.0, 0.12], 0.0792, ["rgba", 110.0, 72.0, 225.0, 0.45], 0.132, ["rgba", 76.0, 110.0, 235.0, 0.6], 0.1848, ["rgba", 38.0, 165.0, 225.0, 0.68], 0.2288, ["rgba", 45.0, 195.0, 150.0, 0.74], 0.2728, ["rgba", 90.0, 205.0, 95.0, 0.8], 0.3168, ["rgba", 240.0, 210.0, 60.0, 0.86], 0.3696, ["rgba", 250.0, 145.0, 50.0, 0.9], 0.4092, ["rgba", 235.0, 65.0, 55.0, 0.94], 0.44, ["rgba", 230.0, 40.0, 60.0, 0.96]]
+PROBE4 centers=(89, 1420);(633, 1420);(1176, 1420)
+PROBE4 t=1500ms cols=187,38,57 | 187,38,57 | 145,152,62
+PROBE4 t=4000ms cols=187,38,57 | 187,38,57 | 145,152,62
+PROBE5 centers=(89, 1420);(361, 1420);(633, 1420);(904, 1420);(1176, 1420)
+PROBE5 base=0,0,0 | 0,0,0 | 0,0,0 | 0,0,0 | 0,0,0
+PROBE5 cols=16,16,16 | 70,70,70 | 254,254,254 | 254,254,254 | 254,254,254
+PROBE6 zoom=13.5 center=(633,1420) rgb=180,180,180 rad=26
+PROBE6 zoom=11.0 center=(633,1420) rgb=218,218,218 rad=40
+PROBE6 zoom=8.0 center=(633,1420) rgb=220,220,220 rad=54
+PROBE6 zoom=5.0 center=(633,1420) rgb=253,253,253 rad=71
+PROBE7 source dt=68ms rgb=0,0,0
+PROBE7 source dt=117ms rgb=5,5,5
+PROBE7 source dt=170ms rgb=16,16,16
+PROBE7 source dt=217ms rgb=28,28,28
+PROBE7 source dt=269ms rgb=38,38,38
+PROBE7 source dt=318ms rgb=50,50,50
+PROBE7 settled rgb=65,65,65
+PROBE7 pan0 rgb=67,67,67
+PROBE7 pan1 rgb=68,68,68
+PROBE7 pan2 rgb=70,70,70
+PROBE7 pan3 rgb=72,72,72
+PROBE7 pan4 rgb=74,74,74
+GLTEST OK   fboComplete status=0x8cd5
+GLTEST OK   clearErr1 
+GLTEST OK   readpixelsNoError err=0
+GLTEST OK   clearZero v=0.0,0.0,0.0,1.0
+GLTEST OK   readpixelsNoError err=0
+GLTEST OK   additiveTwice v=0.19995117,0.19995117,0.19995117,1.0
+GLTEST OK   drawErr 
+GLTEST OK   readpixelsNoError err=0
+GLTEST OK   clearAfterDraw err=0 v=0.0,0.0,0.0,1.0
+GLTEST OK   readpixelsNoError err=0
+GLTEST OK   readpixelsNoError err=0
+GLTEST OK   clearWithBlendEnabled before=0.099975586 after=0.0,0.0,0.0,1.0
+PROBE7 source dt=62ms rgb=0,0,0
+PROBE7 source dt=96ms rgb=0,0,0
+PROBE7 source dt=144ms rgb=0,0,0
+PROBE7 source dt=193ms rgb=0,0,0
+PROBE7 source dt=240ms rgb=0,0,0
+PROBE7 source dt=287ms rgb=0,0,0
+PROBE7 settled rgb=0,0,0
+PROBE7 pan0 rgb=0,0,0
+PROBE7 pan1 rgb=0,0,0
+PROBE7 pan2 rgb=0,0,0
+PROBE7 pan3 rgb=0,0,0
+PROBE7 pan4 rgb=0,0,0
+PROBE8 dark-style lat=0.0 lng=0.0 zoom=1.0 screen=1521.0367,1145.7705 mv=0,130
+PROBE8 dark-moved lat=30.57280000000001 lng=104.0668 zoom=13.5 screen=633.0,1420.0 mv=0,130
+PROBE8 bright-style-just lat=30.57280000000001 lng=104.0668 zoom=13.5 screen=633.0,1420.0 mv=0,130
+PROBE8 bright-style-1600 lat=30.57280000000001 lng=104.0668 zoom=13.5 screen=633.0,1420.0 mv=0,130
+PROBE8 bright-moved-0 lat=30.57280000000001 lng=104.0668 zoom=13.5 screen=633.0,1420.0 mv=0,130
+PROBE8 bright-moved-200 lat=30.57280000000001 lng=104.0668 zoom=13.5 screen=633.0,1420.0 mv=0,130
+PROBE8 bright-moved-1800 lat=30.572876765731113 lng=104.06554555133977 zoom=13.5 screen=695.0078,1424.4072 mv=0,130
+PROBE9 dark-moved lat=30.57280000000001 lng=104.0668 zoom=13.5 screen=633.0,1420.0 mv=0,130
+PROBE9 dark-geo lat=30.57280000000001 lng=104.0668 zoom=13.5 screen=633.0,1420.0 mv=0,130
+PROBE9 bright-style lat=30.57280000000001 lng=104.0668 zoom=13.5 screen=633.0,1420.0 mv=0,130
+PROBE9 bright-moved lat=30.57280000000001 lng=104.0668 zoom=13.5 screen=633.0,1420.0 mv=0,130
+PROBE9 bright-geo lat=30.57280000000001 lng=104.0668 zoom=13.5 screen=633.0,1420.0 mv=0,130
+PROBE9 bright-spot max=235 at 472,2740
+PROBE9 dark-moved lat=30.57280000000001 lng=104.0668 zoom=13.5 screen=633.0,1420.0 mv=0,130
+PROBE9 dark-geo lat=30.57280000000001 lng=104.0668 zoom=13.5 screen=633.0,1420.0 mv=0,130
+PROBE9 bright-style lat=30.57280000000001 lng=104.0668 zoom=13.5 screen=633.0,1420.0 mv=0,130
+PROBE9 bright-moved lat=30.57280000000001 lng=104.0668 zoom=13.5 screen=633.0,1420.0 mv=0,130
+PROBE9 bright-geo lat=30.57280000000001 lng=104.0668 zoom=13.5 screen=633.0,1420.0 mv=0,130
+PROBE9 bright-spot max=235 at 472,2740
+PROBE10 json={"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[104.0668000,30.5728000]},"properties":{"w":1.000000}}]}
+PROBE10 bright=false placement=below-first-symbol
+PROBE10 dark-moved lat=30.57280000000001 lng=104.0668 zoom=13.5 screen=633.0,1420.0
+PROBE10 dark-geo lat=30.57280000000001 lng=104.0668 zoom=13.5 screen=633.0,1420.0
+PROBE10 bright=true placement=below-first-symbol
+PROBE10 bright-moved lat=30.57280000000001 lng=104.0668 zoom=13.5 screen=633.0,1420.0
+PROBE10 bright-geo lat=30.57280000000001 lng=104.0668 zoom=13.5 screen=633.0,1420.0

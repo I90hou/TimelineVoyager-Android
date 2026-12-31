@@ -1,0 +1,22 @@
+TimelineVoyager Android
+Copyright (C) 2026 I90hou and TimelineVoyager Android contributors
+
+This project is an unofficial native Android port based on TimelineVoyager:
+  Upstream: https://github.com/gitstq/TimelineVoyager
+  Upstream copyright: Copyright (c) 2026 TimelineVoyager
+  Upstream license: MIT License (full text: licenses/TimelineVoyager-Upstream-MIT.txt)
+
+The upstream README also credits google-timeline-visualizer as an inspiration:
+  https://github.com/mahlernim/google-timeline-visualizer
+  Copyright (c) 2025 mahlernim
+  MIT License (full text: licenses/google-timeline-visualizer-MIT.txt)
+
+The Android native rewrite, modifications, and additions in this repository are
+licensed under the GNU General Public License, version 3 only (GPL-3.0-only).
+See LICENSE for the complete, unmodified license text.
+
+Third-party libraries, bundled map styles, and runtime services are listed in
+THIRD_PARTY_NOTICES.md. Required third-party license texts are in licenses/ and
+are also packaged into the APK under assets/.
+
+SPDX-License-Identifier: GPL-3.0-only

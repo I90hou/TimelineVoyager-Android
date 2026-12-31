@@ -1,0 +1,33 @@
+# Gradle
+.gradle/
+build/
+app/build/
+local.properties
+
+# 构建产物 / 安装包（Release 附件通过 GitHub Releases 发布，不提交进仓库）
+*.apk
+*.aab
+*.ap_
+release/
+
+# 签名密钥（release 若使用自己的 keystore，请勿提交）
+*.jks
+*.keystore
+*.p12
+keystore.properties
+signing.properties
+
+# 本机 / 环境配置
+.env
+.env.local
+*.local.json
+
+# IDE
+.idea/
+*.iml
+.vscode/
+*.swp
+
+# 系统
+.DS_Store
+Thumbs.db

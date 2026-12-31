@@ -1,0 +1,30 @@
+[5062510] backup file=/storage/emulated/0/Android/data/com.timelinevoyager.app.heats3dev/files/tv_backup.json bytes=12375169 model=sdk_gphone64_arm64 qemu=ranchu
+[5066070] initial heatMode=OFF heatLastMode=PHOTO mapBright=true points=0
+[5069087] theme normalized to dark mapBright=false
+[5074624] restored points=59706 years=[2026, 2025, 2024, 2023, 2022, 2021, 2020] busy=null
+[5077949] PHOTO ALL mode=PHOTO raw=2451 earliest=1596288931000 latest=1797246306000 features=475 aggM=800.0 key=PHOTO|year=ALL|band=world|v=2|vp=-50.0000,80.0000,70.0000,140.0000 jsonLen=54101 sceneBuilds=1 computes=1 photoVisible=true h3Visible=false h3SourceShown=false photoSourceShown=true placement=below-first-symbol
+[5080963] H3 mode=H3 h3SourceShown=true photoSourceShown=false photoVisible=false photoJsonLen=42
+[5081166] focus requested zoom=2.8671074348561785 key=PHOTO|year=ALL|band=world|v=2|vp=-50.0000,80.0000,70.0000,140.0000
+[5085928] SHOT ui_photo_dark 1080x2400
+[5085928] THEME before dark snapshot=ThemeSnapshot(scene=2, compute=3, key=PHOTO|year=ALL|band=street|v=2|vp=29.4200,29.6200,106.4600,106.5600, raw=327, features=175, jsonLen=19991, sourceShown=true)
+[5088813] SHOT ui_photo_bright 1080x2400
+[5088813] THEME after bright snapshot=ThemeSnapshot(scene=2, compute=3, key=PHOTO|year=ALL|band=street|v=2|vp=29.4200,29.6200,106.4600,106.5600, raw=327, features=175, jsonLen=19991, sourceShown=true) mapBright=true
+[5089719] YEAR 2024 raw=589 features=64 aggM=800.0 key=PHOTO|year=2024|band=world|v=2|vp=10.0000,50.0000,90.0000,120.0000 sceneBuilds 2->3 computes 3->5 earliestYear=2024 latestYear=2024
+[5094152] RELOAD sceneBuilds 4->5 computes 7->8 key=PHOTO|year=ALL|band=world|v=3|vp=-50.0000,80.0000,70.0000,140.0000 raw=2451
+[5095856] CLEAR points=0 heatMode=OFF photoReady=false raw=0 features=0 photoShown=false h3Shown=false lastMode=PHOTO
+[5100208] RELAUNCH heatMode=OFF heatLastMode=PHOTO photoVisible=false
+[7208087] backup file=/storage/emulated/0/Android/data/com.timelinevoyager.app.heats3dev/files/tv_backup.json bytes=12375169 model=sdk_gphone64_arm64 qemu=ranchu
+[7210235] initial heatMode=OFF heatLastMode=PHOTO mapBright=true points=0
+[7213246] theme normalized to dark mapBright=false
+[7216265] restored points=59706 years=[2026, 2025, 2024, 2023, 2022, 2021, 2020] busy=null
+[7219541] PHOTO ALL mode=PHOTO raw=2451 earliest=1596288931000 latest=1797246306000 features=475 aggM=800.0 key=PHOTO|year=ALL|band=world|v=2|vp=-50.0000,80.0000,70.0000,140.0000 jsonLen=54101 sceneBuilds=1 computes=1 photoVisible=true h3Visible=false h3SourceShown=false photoSourceShown=true placement=below-first-symbol
+[7222553] H3 mode=H3 h3SourceShown=true photoSourceShown=false photoVisible=false photoJsonLen=42
+[7222670] focus requested zoom=2.8671074348561785 key=PHOTO|year=ALL|band=world|v=2|vp=-50.0000,80.0000,70.0000,140.0000
+[7227331] SHOT ui_photo_dark 1080x2400
+[7227331] THEME before dark snapshot=ThemeSnapshot(scene=2, compute=3, key=PHOTO|year=ALL|band=street|v=2|vp=29.4200,29.6200,106.4600,106.5600, raw=327, features=175, jsonLen=19991, sourceShown=true)
+[7230113] SHOT ui_photo_bright 1080x2400
+[7230113] THEME after bright snapshot=ThemeSnapshot(scene=2, compute=3, key=PHOTO|year=ALL|band=street|v=2|vp=29.4200,29.6200,106.4600,106.5600, raw=327, features=175, jsonLen=19991, sourceShown=true) mapBright=true
+[7231018] YEAR 2024 raw=589 features=64 aggM=800.0 key=PHOTO|year=2024|band=world|v=2|vp=10.0000,50.0000,90.0000,120.0000 sceneBuilds 2->3 computes 3->5 earliestYear=2024 latestYear=2024
+[7233932] RELOAD sceneBuilds 4->5 computes 7->8 key=PHOTO|year=ALL|band=world|v=3|vp=-50.0000,80.0000,70.0000,140.0000 raw=2451
+[7235537] CLEAR points=0 heatMode=OFF photoReady=false raw=0 features=0 photoShown=false h3Shown=false lastMode=PHOTO
+[7238611] RELAUNCH heatMode=OFF heatLastMode=PHOTO photoVisible=false

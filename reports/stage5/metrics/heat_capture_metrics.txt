@@ -1,0 +1,60 @@
+[10998088] backup data already loaded points=59706
+[10999976] DATA points=59706 photos=2451 tracks=57052 photoCenter=(29.516618116571422, 106.49388482342849) densestPhotos=175 trackCenter=(29.547127, 106.452511)
+[11001173] SHOT h3_dark_world 1080x2400
+[11001198] CAPTURE h3_dark_world zoom=3.2 band=world heatPx=6647 distinct=3 redPct=1 key=H3|res jsonLen=10147
+[11002919] SHOT h3_dark_region 1080x2400
+[11002940] CAPTURE h3_dark_region zoom=6.8 band=region heatPx=8034 distinct=3 redPct=7 key=H3|res jsonLen=39680
+[11004712] SHOT h3_dark_city 1080x2400
+[11004736] CAPTURE h3_dark_city zoom=9.5 band=city heatPx=24564 distinct=4 redPct=5 key=H3|res jsonLen=222191
+[11006569] SHOT h3_dark_street 1080x2400
+[11006590] CAPTURE h3_dark_street zoom=13.5 band=street heatPx=10597 distinct=1 redPct=0 key=H3|res jsonLen=800896
+[11006603] THEME_RESTORE mode=h3 restoreMs=11 key= jsonLen=800896 scene=0 compute=0 raw=0 features=0
+[11006829] SHOT h3_bright_restore_immediate 1080x2400
+[11006860] THEME_RESTORE pixels mode=h3 heatPx=25242 distinct=4 redPct=0
+[11008489] SHOT h3_bright_world 1080x2400
+[11008516] CAPTURE h3_bright_world zoom=3.2 band=world heatPx=37618 distinct=2 redPct=0 key=H3|res jsonLen=10147
+[11010245] SHOT h3_bright_region 1080x2400
+[11010271] CAPTURE h3_bright_region zoom=6.8 band=region heatPx=18646 distinct=4 redPct=2 key=H3|res jsonLen=39680
+[11012053] SHOT h3_bright_city 1080x2400
+[11012084] CAPTURE h3_bright_city zoom=9.5 band=city heatPx=45672 distinct=5 redPct=2 key=H3|res jsonLen=222191
+[11013704] SHOT h3_bright_street 1080x2400
+[11013731] CAPTURE h3_bright_street zoom=13.5 band=street heatPx=25166 distinct=4 redPct=0 key=H3|res jsonLen=800896
+[11015822] SHOT photo_dark_world 1080x2400
+[11015843] CAPTURE photo_dark_world zoom=3.2 band=world heatPx=10766 distinct=5 redPct=20 key=PHOTO|year=ALL|band=world|v=1|vp=-30.0000,70.0000,80.0000,140.0000 jsonLen=54101
+[11017682] SHOT photo_dark_region 1080x2400
+[11017704] CAPTURE photo_dark_region zoom=6.8 band=region heatPx=9622 distinct=5 redPct=23 key=PHOTO|year=ALL|band=region|v=1|vp=24.0000,34.0000,104.0000,110.0000 jsonLen=44159
+[11019590] SHOT photo_dark_city 1080x2400
+[11019612] CAPTURE photo_dark_city zoom=9.5 band=city heatPx=7851 distinct=6 redPct=9 key=PHOTO|year=ALL|band=city|v=1|vp=28.7500,30.0000,106.0000,107.0000 jsonLen=43931
+[11021434] SHOT photo_dark_street 1080x2400
+[11021454] CAPTURE photo_dark_street zoom=13.5 band=street heatPx=3282 distinct=5 redPct=4 key=PHOTO|year=ALL|band=street|v=1|vp=29.4600,29.5600,106.4600,106.5200 jsonLen=15317
+[11021466] THEME_RESTORE mode=photo restoreMs=11 key=PHOTO|year=ALL|band=street|v=1|vp=29.4600,29.5600,106.4600,106.5200 jsonLen=15317 scene=1 compute=5 raw=207 features=134
+[11021686] SHOT photo_bright_restore_immediate 1080x2400
+[11021718] THEME_RESTORE pixels mode=photo heatPx=27018 distinct=5 redPct=0
+[11023592] SHOT photo_bright_world 1080x2400
+[11023618] CAPTURE photo_bright_world zoom=3.2 band=world heatPx=31158 distinct=6 redPct=7 key=PHOTO|year=ALL|band=world|v=1|vp=-30.0000,70.0000,80.0000,140.0000 jsonLen=54101
+[11025479] SHOT photo_bright_region 1080x2400
+[11025505] CAPTURE photo_bright_region zoom=6.8 band=region heatPx=19360 distinct=6 redPct=13 key=PHOTO|year=ALL|band=region|v=1|vp=24.0000,34.0000,104.0000,110.0000 jsonLen=44159
+[11027414] SHOT photo_bright_city 1080x2400
+[11027442] CAPTURE photo_bright_city zoom=9.5 band=city heatPx=35860 distinct=5 redPct=3 key=PHOTO|year=ALL|band=city|v=1|vp=28.7500,30.0000,106.0000,107.0000 jsonLen=43931
+[11029278] SHOT photo_bright_street 1080x2400
+[11029304] CAPTURE photo_bright_street zoom=13.5 band=street heatPx=27114 distinct=5 redPct=0 key=PHOTO|year=ALL|band=street|v=1|vp=29.4600,29.5600,106.4600,106.5200 jsonLen=15317
+[11033048] SHOT gps_dark_world 1080x2400
+[11033068] CAPTURE gps_dark_world zoom=3.2 band=world heatPx=3426 distinct=5 redPct=2 key=GPS|year=ALL|band=world|z=3.2|v=1|vp=-30.0000,70.0000,80.0000,140.0000 jsonLen=82121
+[11035088] SHOT gps_dark_region 1080x2400
+[11035108] CAPTURE gps_dark_region zoom=6.8 band=region heatPx=3421 distinct=5 redPct=4 key=GPS|year=ALL|band=region|z=6.8|v=1|vp=24.0000,34.0000,104.0000,110.0000 jsonLen=560921
+[11036985] SHOT gps_dark_city 1080x2400
+[11037004] CAPTURE gps_dark_city zoom=9.5 band=city heatPx=3890 distinct=6 redPct=4 key=GPS|year=ALL|band=city|z=9.5|v=1|vp=28.7500,30.2500,106.0000,107.0000 jsonLen=1775819
+[11038828] SHOT gps_dark_street 1080x2400
+[11038848] CAPTURE gps_dark_street zoom=13.5 band=street heatPx=2768 distinct=5 redPct=2 key=GPS|year=ALL|band=street|z=13.5|v=1|vp=29.5000,29.5800,106.4200,106.4800 jsonLen=83489
+[11038877] THEME_RESTORE mode=gps restoreMs=28 key=GPS|year=ALL|band=street|z=13.5|v=1|vp=29.5000,29.5800,106.4200,106.4800 jsonLen=83489 scene=1 compute=5 raw=889 features=732
+[11039089] SHOT gps_bright_restore_immediate 1080x2400
+[11039120] THEME_RESTORE pixels mode=gps heatPx=19239 distinct=4 redPct=0
+[11040950] SHOT gps_bright_world 1080x2400
+[11040974] CAPTURE gps_bright_world zoom=3.2 band=world heatPx=21281 distinct=2 redPct=0 key=GPS|year=ALL|band=world|z=3.2|v=1|vp=-30.0000,70.0000,80.0000,140.0000 jsonLen=82121
+[11042811] SHOT gps_bright_region 1080x2400
+[11042833] CAPTURE gps_bright_region zoom=6.8 band=region heatPx=14198 distinct=5 redPct=1 key=GPS|year=ALL|band=region|z=6.8|v=1|vp=24.0000,34.0000,104.0000,110.0000 jsonLen=560921
+[11044718] SHOT gps_bright_city 1080x2400
+[11044747] CAPTURE gps_bright_city zoom=9.5 band=city heatPx=34100 distinct=5 redPct=1 key=GPS|year=ALL|band=city|z=9.5|v=1|vp=28.7500,30.2500,106.0000,107.0000 jsonLen=1775819
+[11046572] SHOT gps_bright_street 1080x2400
+[11046596] CAPTURE gps_bright_street zoom=13.5 band=street heatPx=19296 distinct=4 redPct=0 key=GPS|year=ALL|band=street|z=13.5|v=1|vp=29.5000,29.5800,106.4200,106.4800 jsonLen=83489
+[11047102] MATRIX DONE modes=3 themes=2 zooms=4 shots=24 + restore immediate shots=3

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 地图定位针 -->
+    <path
+        android:fillColor="#A8C7FA"
+        android:pathData="M54,24 C43.5,24 35,32.5 35,43 C35,57 54,80 54,80 C54,80 73,57 73,43 C73,32.5 64.5,24 54,24 Z" />
+    <path
+        android:fillColor="#0A1220"
+        android:pathData="M54,43 m-8,0 a8,8 0 1,1 16,0 a8,8 0 1,1 -16,0" />
+    <!-- 轨迹虚线 -->
+    <path
+        android:strokeColor="#7CD4FD"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:pathData="M36,78 C42,86 66,86 72,78" />
+</vector>

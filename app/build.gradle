@@ -1,0 +1,159 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+
+// GPS TRACK 可插拔开关：默认开启；传 -PgpsTracker=false 可编译出不含该插件入口的包。
+def gpsTrackerEnabled = (project.findProperty("gpsTracker") ?: "true").toString().toBoolean()
+
+// Release 签名从仓库外的本机配置文件读取，密钥与口令不进入 Git。
+def releaseSigningProps = new Properties()
+def localProps = new Properties()
+def localPropsFile = rootProject.file('local.properties')
+if (localPropsFile.exists()) {
+    localPropsFile.withInputStream { localProps.load(it) }
+}
+def releaseSigningPropsPath = localProps.getProperty('tv.release.signingProperties')
+        ?: System.getenv('TV_RELEASE_SIGNING_PROPERTIES')
+if (releaseSigningPropsPath) {
+    def releaseSigningPropsFile = new File(releaseSigningPropsPath)
+    if (releaseSigningPropsFile.exists()) {
+        releaseSigningPropsFile.withInputStream { releaseSigningProps.load(it) }
+    }
+}
+def releaseStoreFile = releaseSigningProps.getProperty('storeFile')
+def releaseStorePassword = releaseSigningProps.getProperty('storePassword')
+def releaseKeyAlias = releaseSigningProps.getProperty('keyAlias')
+def releaseKeyPassword = releaseSigningProps.getProperty('keyPassword')
+def hasReleaseSigning = releaseStoreFile && releaseStorePassword && releaseKeyAlias && releaseKeyPassword &&
+        new File(releaseStoreFile).exists()
+
+if (!hasReleaseSigning) {
+    logger.lifecycle('Release 签名配置未就绪：assembleRelease 将失败，不会回退到 debug 密钥或自动生成新密钥。')
+}
+
+android {
+    namespace 'com.timelinevoyager.app'
+    compileSdk 35
+    buildToolsVersion '36.0.0'
+
+    defaultConfig {
+        applicationId "com.timelinevoyager.app"
+        minSdk 26
+        targetSdk 34
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        versionCode 20
+        versionName "1.0"
+        buildConfigField "boolean", "GPS_TRACKER_ENABLED", gpsTrackerEnabled.toString()
+    }
+
+    // Produce one installable APK per device ABI so phone users do not receive
+    // MapLibre's native libraries for desktop emulator architectures.
+    splits {
+        abi {
+            enable true
+            reset()
+            include 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
+            universalApk false
+        }
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile file(releaseStoreFile)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix ".gpsdev"
+        }
+        release {
+            minifyEnabled false
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    sourceSets {
+        main {
+            // 把仓库根目录 licenses/ 下的许可文本一并打包进 APK（assets/），随安装包分发 GPL-3.0 与第三方声明
+            assets.srcDirs += [rootProject.file('licenses')]
+        }
+    }
+
+    androidResources {
+        // 行政区边界容器为分块 gzip，需要未压缩打包以支持按块 seek，避免打开资产时解压全部内容
+        noCompress += 'bin'
+    }
+
+    buildFeatures {
+        compose true
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+    packaging {
+        resources {
+            excludes += ['/META-INF/{AL2.0,LGPL2.1}']
+        }
+    }
+    testOptions {
+        unitTests {
+            includeAndroidResources = true
+            returnDefaultValues = true
+        }
+    }
+}
+
+dependencies {
+    implementation platform('androidx.compose:compose-bom:2024.12.01')
+    implementation 'androidx.core:core-ktx:1.15.0'
+    implementation 'androidx.activity:activity-compose:1.9.3'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.8.7'
+    implementation 'androidx.work:work-runtime-ktx:2.10.0'
+    implementation 'androidx.documentfile:documentfile:1.0.1'
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.ui:ui-graphics'
+    implementation 'androidx.compose.foundation:foundation'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.material:material-icons-core'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0'
+    implementation 'org.maplibre.gl:android-sdk-opengl:13.1.0'
+    implementation 'com.uber:h3-android:4.6.0'
+    debugImplementation 'androidx.compose.ui:ui-tooling'
+    androidTestImplementation 'androidx.test:core:1.6.1'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test:rules:1.6.1'
+    androidTestImplementation 'androidx.test.uiautomator:uiautomator:2.3.0'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+    testImplementation 'androidx.test:core:1.6.1'
+    testImplementation 'androidx.test.ext:junit:1.2.1'
+}
+
+// Release 构建必须使用独立发布密钥；缺失配置时直接失败，禁止回退 debug 签名或自动生成新密钥。
+gradle.taskGraph.whenReady { graph ->
+    def releaseBuildRequested = graph.allTasks.any {
+        it.project == project && (it.name == 'assembleRelease' || it.name == 'bundleRelease')
+    }
+    if (releaseBuildRequested && !hasReleaseSigning) {
+        throw new GradleException("缺少 Release 签名配置。请在 local.properties 设置 tv.release.signingProperties 指向仓库外的 keystore.properties（或设置环境变量 TV_RELEASE_SIGNING_PROPERTIES），并确认 storeFile 存在。")
+    }
+}
