@@ -6,9 +6,15 @@
 
 ## Screenshots
 
-| Map | Settings |
+The screenshots below were captured in an Android emulator using randomly generated MOCK data; they do not represent real personal location records.
+
+| Normal layer: tracks and discrete points | Hexagon layer: track heat and discrete points |
 | --- | --- |
-| ![Map](docs/screenshots/home.png) | ![Settings](docs/screenshots/settings.png) |
+| ![Normal layer: tracks and discrete points](docs/screenshots/home.png) | ![Hexagon layer: track heat and discrete points](docs/screenshots/hexagon.png) |
+
+| Heatmap: activity density | Settings |
+| --- | --- |
+| ![Heatmap: activity density](docs/screenshots/heatmap.png) | ![Settings](docs/screenshots/settings.png) |
 
 ## Usage
 
@@ -40,6 +46,7 @@
 Open **Settings → Data → Import & Export**:
 
 - **Import files**: supports GPX, KML, TCX, GeoJSON, JSON and CSV. You can select multiple files and merge them incrementally; duplicate records are skipped automatically.
+- **Photo EXIF and Google location data**: you can extract GPS coordinates from geotagged photos' EXIF data into GPX / GeoJSON and import them. Tag photo points when importing (set `properties.kind = "photo"` in GeoJSON, or `type` to `photo-exif` on a GPX track) so they are shown as discrete points without connecting lines. Google Takeout location exports (`Records.json` or Semantic Location History JSON) can also be imported directly via **Import files**.
 - **Backup restore**: after choosing a full JSON backup, the app previews record count, types, time range and SHA-256 verification result. The current database is backed up automatically before restoring, and local data is not changed before you confirm.
 - **Manual export**: choose **location data**, **config data**, or both.
   - Location data can be exported as JSON, GeoJSON, GPX or CSV, with filenames like `TimelineVoyager-location-<time>.*`.

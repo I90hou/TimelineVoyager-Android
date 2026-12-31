@@ -6,9 +6,15 @@
 
 ## 截图
 
-| 地图首页 | 设置 |
+以下截图使用随机生成的 MOCK 演示数据，在 Android 模拟器中截取，不代表真实个人位置记录。
+
+| 普通图层：轨迹与离散点 | 蜂窝图：轨迹热度与离散点 |
 | --- | --- |
-| ![地图首页](docs/screenshots/home.png) | ![设置](docs/screenshots/settings.png) |
+| ![普通图层：轨迹与离散点](docs/screenshots/home.png) | ![蜂窝图：轨迹热度与离散点](docs/screenshots/hexagon.png) |
+
+| 热力图：活动密度 | 设置 |
+| --- | --- |
+| ![热力图：活动密度](docs/screenshots/heatmap.png) | ![设置](docs/screenshots/settings.png) |
 
 ## 使用说明
 
@@ -40,6 +46,7 @@
 打开 **设置 → 数据 → 导入导出**：
 
 - **导入文件**：支持 GPX、KML、TCX、GeoJSON、JSON、CSV，可多选并增量合并，重复记录会自动跳过。
+- **照片 EXIF 与 Google 位置数据**：可以先从带 GPS 的照片 EXIF 中提取经纬度并整理为 GPX / GeoJSON 再导入；导入时标注照片点（GeoJSON 设置 `properties.kind = "photo"`，或 GPX 轨迹 `type` 设为 `photo-exif`）会作为离散点显示且不参与轨迹连线。Google Takeout 导出的位置记录（`Records.json` 或 Semantic Location History JSON）也可以直接通过「导入位置文件」导入。
 - **备份恢复**：选择 JSON 完整备份后会先预览记录数、类型、时间范围与 SHA-256 校验结果；确认恢复前会自动备份当前数据库，恢复过程中不会提前修改本地数据。
 - **手动导出**：可选择 **位置数据**、**配置数据** 或两者都选。
   - 位置数据可选 JSON、GeoJSON、GPX、CSV，文件名为 `TimelineVoyager-location-<时间>.*`。
