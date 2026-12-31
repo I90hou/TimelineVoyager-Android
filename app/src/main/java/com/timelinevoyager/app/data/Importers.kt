@@ -492,9 +492,12 @@ object Importers {
             val kind = parsePointKind(ext["kind"] ?: ext["point_type"]) ?: KIND_TRACK
             val segment = ext["segment"]?.takeIf { it.isNotBlank() } ?: ext["segment_id"]?.takeIf { it.isNotBlank() }
             val meta = if (ext.isNotEmpty()) JSONObject(ext as Map<*, *>).toString() else null
+            // 标准 KML 的 <Placemark><name> 才是点位名称；ExtendedData 的 name 作为兼容回退
+            val placemarkName = Regex("<name\\b[^>]*>([\\s\\S]*?)</name>", RegexOption.IGNORE_CASE)
+                .find(block)?.groupValues?.get(1)?.let { decodeXmlEntities(it.trim()) }?.takeIf { it.isNotEmpty() }
             val p = normalizePoint(
                 lat, lng, time,
-                ext["name"],
+                ext["name"]?.takeIf { it.isNotBlank() } ?: placemarkName,
                 ext["accuracy"]?.toDoubleOrNull(),
                 coordAlt ?: ext["altitude"]?.toDoubleOrNull(),
                 ext["speed"]?.toDoubleOrNull() ?: ext["velocity"]?.toDoubleOrNull(),

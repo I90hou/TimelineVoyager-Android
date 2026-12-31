@@ -111,6 +111,7 @@ class PointRepository(private val context: Context) {
 
     fun clearAll() {
         db.clear()
+        LocalDataResidue.clear(context)
         prefs.edit()
             .remove("dataset_label")
             .remove("dataset_file_count")

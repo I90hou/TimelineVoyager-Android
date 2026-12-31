@@ -759,7 +759,7 @@ class LocationTrackingService : Service() {
         if (decision == null) return
         if (decision.outcome == FixOutcome.ACCEPTED) {
             if (result.saved) {
-                AppLog.i("GpsTracker", "Saved point time=${result.fix.timeMs} lat=${result.fix.lat} lng=${result.fix.lng} acc=${result.fix.accuracyMeters} speedKmh=${decision.smoothedSpeedKmh} strategy=${decision.strategy.id} zone=${decision.zoneIndex} stationary=${decision.stationary} degraded=${decision.qualityDegraded}")
+                AppLog.i("GpsTracker", "Saved point time=${result.fix.timeMs} ${AppLog.redactCoordinate(result.fix.lat, result.fix.lng)} acc=${result.fix.accuracyMeters} speedKmh=${decision.smoothedSpeedKmh} strategy=${decision.strategy.id} zone=${decision.zoneIndex} stationary=${decision.stationary} degraded=${decision.qualityDegraded}")
             } else if (decision.shouldSave && result.geofencePaused) {
                 AppLog.i("GpsTracker", "Save suppressed by pause geofence=${result.geofencePaused} time=${result.fix.timeMs}")
             }
@@ -1016,7 +1016,7 @@ class LocationTrackingService : Service() {
         val drainEnqueued = if (syncEnqueued) {
             sampling.drainPendingSuspect(System.currentTimeMillis()) { drained ->
                 drained.record?.let { record ->
-                    AppLog.i("GpsTracker", "Discarded unresolved pending suspect before confirmation time=${record.timeMs} lat=${record.lat} lng=${record.lng} reasons=${record.reasons}")
+                    AppLog.i("GpsTracker", "Discarded unresolved pending suspect before confirmation time=${record.timeMs} ${AppLog.redactCoordinate(record.lat, record.lng)} reasons=${record.reasons}")
                     appendJournal(listOf(record))
                 }
                 if (clearIntent) {

@@ -29,7 +29,7 @@ data class SamplingInsertOutcome(
 )
 
 /**
- * 本地轨迹数据库 v6：
+ * 本地轨迹数据库 v7：
  * - points 保存全部轨迹与离散点，以 (source_id, key) 为主键去重；
  * - kind 记录点位类型（track/photo/waypoint/unknown），segment 保留分段，meta 保存扩展元数据；
  * - uploaded 记录点位是否已被 JSON 备份（供“仅新增”增量备份使用，列名沿用旧版本以兼容升级）；

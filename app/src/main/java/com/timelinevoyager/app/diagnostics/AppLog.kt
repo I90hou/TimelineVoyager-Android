@@ -71,8 +71,29 @@ object AppLog {
     fun w(tag: String, message: String, t: Throwable? = null) = writeInternal("WARN", tag, message, t)
     fun e(tag: String, message: String, t: Throwable? = null) = writeInternal("ERROR", tag, message, t)
 
+    /**
+     * 诊断日志坐标脱敏：经纬度圆整到 2 位小数（约 1 km 网格），保留排障所需的区域级信息，
+     * 避免用户复制/导出诊断日志时带出精确轨迹点。
+     */
+    fun redactCoordinate(lat: Double, lng: Double): String {
+        if (!lat.isFinite() || !lng.isFinite()) return "lat≈? lng≈?"
+        return String.format(Locale.US, "lat≈%.2f lng≈%.2f", lat, lng)
+    }
+
     fun exportFileName(): String =
         "TimelineVoyager-logs-${exportFmt.format(LocalDateTime.now())}.txt"
+
+    /** 清除全部诊断日志文件（“清除本机数据”使用）；不重置崩溃处理器与日志目录。 */
+    fun clearAll(context: Context) {
+        val app = context.applicationContext
+        synchronized(lock) {
+            val dir = logDir(app)
+            dir.listFiles()?.forEach { f ->
+                if (f.isFile && f.name.startsWith("tv-") && f.name.endsWith(".log")) f.delete()
+            }
+            lastPruneDay = null
+        }
+    }
 
     fun summary(context: Context): LogSummary {
         val app = context.applicationContext

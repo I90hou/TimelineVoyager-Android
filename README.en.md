@@ -53,7 +53,8 @@ Open **Settings → Data → Import & Export**:
 - Under **Language & units**, choose Follow system, 中文 or English; the UI and notification text update immediately, and units can be switched between metric and imperial.
 - **Permissions & background** lets you check location permission, notification permission and battery optimization status.
 - **Map service** lets you choose an online map style or offline maps; the map appearance follows the system dark / light mode by default.
-- To troubleshoot, tap the version information repeatedly at the bottom of settings to open diagnostic logs.
+- To troubleshoot, tap the version information repeatedly at the bottom of settings to open diagnostic logs; coordinates in diagnostic logs are redacted to 2 decimal places (about a 1 km grid).
+- Clearing local data also removes app-private residual data that may contain location information, including scene snapshots, rejected GPS fix logs, database backups and diagnostic logs; files you exported through the system file picker are not deleted.
 
 ### Data and network
 
