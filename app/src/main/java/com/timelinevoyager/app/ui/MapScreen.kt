@@ -79,7 +79,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -387,24 +389,36 @@ private fun StopGlyph(tint: Color) {
     Box(Modifier.size(14.dp).clip(RoundedCornerShape(3.dp)).background(tint))
 }
 
-/** 扁平徒步图标：头部、前倾躯干、双腿与登山杖，保持与地图其它线性图标一致的视觉语言。 */
+/**
+ * 徒步高精度按钮图标：Material 3 扁平填充风格。
+ * 保持直背站姿、分离式背包与手持登山杖的识别特征，使用粗圆角轮廓，
+ * 在 24dp 小尺寸下仍能与地图其它按钮图标保持统一视觉语言。
+ */
 @Composable
 private fun HikingGlyph(tint: Color, modifier: Modifier = Modifier.size(24.dp)) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        val stroke = (w * 0.085f).coerceAtLeast(1.6f)
-        drawCircle(tint, radius = w * 0.10f, center = Offset(w * 0.56f, h * 0.17f))
-        // 躯干
-        drawLine(tint, Offset(w * 0.53f, h * 0.31f), Offset(w * 0.46f, h * 0.56f), strokeWidth = stroke, cap = StrokeCap.Round)
-        // 前腿与后腿
-        drawLine(tint, Offset(w * 0.46f, h * 0.56f), Offset(w * 0.60f, h * 0.78f), strokeWidth = stroke, cap = StrokeCap.Round)
-        drawLine(tint, Offset(w * 0.60f, h * 0.78f), Offset(w * 0.58f, h * 0.94f), strokeWidth = stroke, cap = StrokeCap.Round)
-        drawLine(tint, Offset(w * 0.46f, h * 0.56f), Offset(w * 0.30f, h * 0.78f), strokeWidth = stroke, cap = StrokeCap.Round)
-        drawLine(tint, Offset(w * 0.30f, h * 0.78f), Offset(w * 0.22f, h * 0.92f), strokeWidth = stroke, cap = StrokeCap.Round)
-        // 手臂与登山杖
-        drawLine(tint, Offset(w * 0.51f, h * 0.36f), Offset(w * 0.72f, h * 0.48f), strokeWidth = stroke, cap = StrokeCap.Round)
-        drawLine(tint, Offset(w * 0.78f, h * 0.30f), Offset(w * 0.72f, h * 0.94f), strokeWidth = stroke, cap = StrokeCap.Round)
+        val limb = (w * 0.105f).coerceAtLeast(2.0f)
+        val pole = (w * 0.040f).coerceAtLeast(1.1f)
+
+        // 头部
+        drawCircle(tint, radius = w * 0.088f, center = Offset(w * 0.55f, h * 0.17f))
+        // 分离式背包
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.24f, h * 0.29f),
+            size = Size(w * 0.12f, h * 0.24f),
+            cornerRadius = CornerRadius(w * 0.048f, w * 0.048f)
+        )
+        // 直背躯干与迈步双腿
+        drawLine(tint, Offset(w * 0.52f, h * 0.34f), Offset(w * 0.50f, h * 0.55f), strokeWidth = limb, cap = StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.50f, h * 0.54f), Offset(w * 0.60f, h * 0.86f), strokeWidth = limb, cap = StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.44f, h * 0.56f), Offset(w * 0.33f, h * 0.87f), strokeWidth = limb, cap = StrokeCap.Round)
+        // 前伸手臂与登山杖
+        drawLine(tint, Offset(w * 0.53f, h * 0.36f), Offset(w * 0.64f, h * 0.46f), strokeWidth = limb * 0.86f, cap = StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.64f, h * 0.46f), Offset(w * 0.75f, h * 0.46f), strokeWidth = limb * 0.86f, cap = StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.80f, h * 0.34f), Offset(w * 0.80f, h * 0.92f), strokeWidth = pole, cap = StrokeCap.Round)
     }
 }
 
