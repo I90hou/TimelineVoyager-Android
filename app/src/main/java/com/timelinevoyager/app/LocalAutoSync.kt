@@ -11,6 +11,7 @@ import com.timelinevoyager.app.data.BackupDocument
 import com.timelinevoyager.app.data.BackupFormat
 import com.timelinevoyager.app.data.BackupMetadata
 import com.timelinevoyager.app.data.BackupPreview
+import com.timelinevoyager.app.data.ConfigBackup
 import com.timelinevoyager.app.data.DataOperationLock
 import com.timelinevoyager.app.data.DatabaseBackup
 import com.timelinevoyager.app.data.ExportFormat
@@ -22,6 +23,7 @@ import com.timelinevoyager.app.data.SafSyncStorage
 import com.timelinevoyager.app.data.SyncFile
 import com.timelinevoyager.app.data.SyncFolder
 import com.timelinevoyager.app.data.SyncStorage
+import com.timelinevoyager.app.data.WebDavSyncStorage
 import com.timelinevoyager.app.diagnostics.AppLog
 import org.json.JSONObject
 import java.io.File
@@ -73,6 +75,49 @@ object LocalAutoSync {
 
     private data class CachedFile(val file: File, val sha256: String, val size: Long)
 
+    private data class AutoTarget(
+        val storage: SyncStorage,
+        val folder: String,
+        val label: String,
+        val webDav: Boolean
+    )
+
+    private fun resolveImportTarget(context: Context, s: com.timelinevoyager.app.data.SettingsStore, override: SyncStorage?): AutoTarget {
+        if (override != null) {
+            val uri = s.localImportFolderUri
+            if (uri.isBlank()) throw IOException("尚未选择导入文件夹")
+            return AutoTarget(override, uri, s.localImportFolderName, false)
+        }
+        if (s.localImportBackend == "webdav") {
+            val config = s.webDavConfig()
+            if (!config.isConfigured) throw IOException("尚未配置 WebDAV 连接")
+            val path = s.webDavImportFolderPath
+            if (path.isBlank()) throw IOException("尚未选择 WebDAV 导入目录")
+            return AutoTarget(WebDavSyncStorage(config, context.cacheDir), path, "WebDAV $path", true)
+        }
+        val uri = s.localImportFolderUri
+        if (uri.isBlank()) throw IOException("尚未选择导入文件夹")
+        return AutoTarget(SafSyncStorage(context), uri, s.localImportFolderName, false)
+    }
+
+    private fun resolveExportTarget(context: Context, s: com.timelinevoyager.app.data.SettingsStore, override: SyncStorage?): AutoTarget {
+        if (override != null) {
+            val uri = s.localExportFolderUri
+            if (uri.isBlank()) throw IOException("尚未选择导出文件夹")
+            return AutoTarget(override, uri, s.localExportFolderName, false)
+        }
+        if (s.localExportBackend == "webdav") {
+            val config = s.webDavConfig()
+            if (!config.isConfigured) throw IOException("尚未配置 WebDAV 连接")
+            val path = s.webDavExportFolderPath
+            if (path.isBlank()) throw IOException("尚未选择 WebDAV 导出目录")
+            return AutoTarget(WebDavSyncStorage(config, context.cacheDir), path, "WebDAV $path", true)
+        }
+        val uri = s.localExportFolderUri
+        if (uri.isBlank()) throw IOException("尚未选择导出文件夹")
+        return AutoTarget(SafSyncStorage(context), uri, s.localExportFolderName, false)
+    }
+
     private fun uriLabel(context: Context, uri: Uri): String =
         displayName(context, uri).takeIf { it.isNotBlank() } ?: uri.toString()
 
@@ -92,18 +137,20 @@ object LocalAutoSync {
         context: Context,
         repo: PointRepository,
         allowEmptySnapshot: Boolean = false,
-        storage: SyncStorage = SafSyncStorage(context)
+        storage: SyncStorage? = null
     ): LocalTaskResult = DataOperationLock.withLock {
         val s = repo.settings
         val startedAt = System.currentTimeMillis()
         s.localImportStartedAt = startedAt
         val mode = if (s.localImportMode == IMPORT_MODE_INCREMENTAL) IMPORT_MODE_INCREMENTAL else IMPORT_MODE_FULL
         val result = try {
-            val rawUri = s.localImportFolderUri
-            if (rawUri.isBlank()) throw IOException("尚未选择导入文件夹")
-            val folder = storage.folder(rawUri) ?: throw IOException("无法访问导入文件夹，请重新选择")
-            if (!folder.exists || !folder.isDirectory) throw IOException("导入文件夹不可用，请重新选择")
-            AppLog.i("LocalImport", "开始定时导入 mode=$mode folder=${s.localImportFolderName}")
+            val target = resolveImportTarget(context, s, storage)
+            val folder = target.storage.folder(target.folder)
+                ?: throw IOException(if (target.webDav) "无法访问 WebDAV 导入目录，请检查连接或重新选择" else "无法访问导入文件夹，请重新选择")
+            if (!folder.exists || !folder.isDirectory) {
+                throw IOException(if (target.webDav) "WebDAV 导入目录不可用，请检查连接或重新选择" else "导入文件夹不可用，请重新选择")
+            }
+            AppLog.i("LocalImport", "开始定时导入 mode=$mode backend=${if (target.webDav) "webdav" else "local"} folder=${target.label}")
             val files = supportedFiles(folder)
             if (mode == IMPORT_MODE_INCREMENTAL) {
                 importIncremental(context, repo, files)
@@ -392,7 +439,7 @@ object LocalAutoSync {
     fun exportNow(
         context: Context,
         repo: PointRepository,
-        storage: SyncStorage = SafSyncStorage(context),
+        storage: SyncStorage? = null,
         nowMs: Long = System.currentTimeMillis()
     ): LocalTaskResult = DataOperationLock.withLock {
         val s = repo.settings
@@ -400,11 +447,15 @@ object LocalAutoSync {
         s.localExportStartedAt = startedAt
         val format = s.localExportFormat.takeIf { it in ExportFormat.ALL } ?: ExportFormat.JSON
         val result = try {
-            val rawFolder = s.localExportFolderUri
-            if (rawFolder.isBlank()) throw IOException("尚未选择导出文件夹")
-            val root = storage.folder(rawFolder) ?: throw IOException("无法访问导出文件夹，请重新选择")
-            if (!root.exists || !root.isDirectory) throw IOException("导出文件夹不可用，请重新选择")
-            if (!root.canWrite) throw IOException("导出文件夹不可写，请重新选择")
+            val target = resolveExportTarget(context, s, storage)
+            val root = target.storage.folder(target.folder)
+                ?: throw IOException(if (target.webDav) "无法访问 WebDAV 导出目录，请检查连接或重新选择" else "无法访问导出文件夹，请重新选择")
+            if (!root.exists || !root.isDirectory) {
+                throw IOException(if (target.webDav) "WebDAV 导出目录不可用，请检查连接或重新选择" else "导出文件夹不可用，请重新选择")
+            }
+            if (!root.canWrite) {
+                throw IOException(if (target.webDav) "WebDAV 导出目录不可写，请检查账号权限" else "导出文件夹不可写，请重新选择")
+            }
             val precheck = precheckExport(repo, format)
             if (precheck != null) {
                 precheck
@@ -412,7 +463,7 @@ object LocalAutoSync {
                 val backupDir = ensureBackupFolder(root)
                 cleanupTempFiles(backupDir)
                 val desiredName = uniqueBackupName(backupDir, format, nowMs)
-                AppLog.i("LocalExport", "开始完整快照备份 format=$format target=$BACKUP_SUBDIR_NAME/$desiredName")
+                AppLog.i("LocalExport", "开始完整快照备份 format=$format backend=${if (target.webDav) "webdav" else "local"} target=$BACKUP_SUBDIR_NAME/$desiredName")
                 writeNewBackupFile(context, repo, backupDir, desiredName, format).copy(
                     message = "已导出 ${ExportFormat.label(format)} 完整快照：${repo.countAll()} 条记录，回读校验通过（$BACKUP_SUBDIR_NAME/$desiredName）"
                 )
@@ -448,6 +499,29 @@ object LocalAutoSync {
     ): LocalTaskResult {
         val expected = repo.countAll()
         if (expected <= 0) return LocalTaskResult(true, false, 0, RESULT_UNCHANGED, "没有可导出的点位")
+        if (backupDir.preferDirectWrite) {
+            // WebDAV 每次备份都是唯一新文件名：直接上传正式文件，校验失败再删除，避免一份数据多次往返。
+            val target = backupDir.createFile(ExportFormat.mime(format), desiredName)
+                ?: throw IOException("无法创建正式备份文件（不覆盖已有文件）")
+            try {
+                val written = target.openOutput().use { out ->
+                    repo.export(format, out, onlyNew = false)
+                }
+                if (written.count != expected) throw IOException("导出记录数不一致：期望 $expected，实际 ${written.count}")
+                verifyExportFile(target, format, expected)
+                AppLog.i("LocalExport", "云端完整快照写入并校验成功 file=${target.name} points=$expected")
+                return LocalTaskResult(
+                    ok = true,
+                    changed = true,
+                    count = expected,
+                    result = RESULT_SUCCESS,
+                    message = "已导出 ${ExportFormat.label(format)} 完整快照：$expected 条记录"
+                )
+            } catch (t: Throwable) {
+                runCatching { target.delete() }
+                throw IOException("写入备份失败（旧备份已保留）：${t.message ?: "未知错误"}", t)
+            }
+        }
         val tmpName = ".tv-$desiredName.part"
         val tmp = backupDir.createFile(ExportFormat.mime(format), tmpName)
             ?: throw IOException("无法创建临时备份文件")
@@ -526,6 +600,45 @@ object LocalAutoSync {
         } catch (t: Throwable) {
             val msg = t.message ?: "未知错误"
             AppLog.w("ManualExport", "手动导出失败: $msg", t)
+            LocalTaskResult(false, false, 0, RESULT_FAILED, msg)
+        }
+    }
+
+    /** 手动导出配置数据（独立 JSON 文件；不含位置点与任何 WebDAV 凭据）。 */
+    fun exportConfigToUri(
+        context: Context,
+        repo: PointRepository,
+        uri: Uri
+    ): LocalTaskResult = DataOperationLock.withLock {
+        try {
+            val fences = repo.geofencesForExport()
+            val json = ConfigBackup.build(repo.settings, fences)
+            if (!ConfigBackup.verify(json)) throw IOException("配置数据生成校验失败")
+            val bytes = json.toString(2).toByteArray(Charsets.UTF_8)
+            val out = context.contentResolver.openOutputStream(uri, "wt")
+                ?: throw IOException("无法写入导出文件")
+            out.use { os ->
+                os.write(bytes)
+                os.flush()
+                if (os is FileOutputStream) runCatching { os.fd.sync() }
+            }
+            val readBack = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: throw IOException("无法回读配置导出文件")
+            if (!readBack.contentEquals(bytes)) throw IOException("配置数据回读校验失败")
+            val text = readBack.toString(Charsets.UTF_8)
+            if (!ConfigBackup.verifyText(text)) throw IOException("配置数据完整性校验失败")
+            val fenceCount = ConfigBackup.geofenceCount(json)
+            AppLog.i("ManualExport", "配置数据导出成功 fences=$fenceCount bytes=${bytes.size} file=${uriLabel(context, uri)}")
+            LocalTaskResult(
+                ok = true,
+                changed = true,
+                count = fenceCount,
+                result = RESULT_SUCCESS,
+                message = "已导出配置数据：应用设置与 $fenceCount 个地理围栏（回读校验通过）"
+            )
+        } catch (t: Throwable) {
+            val msg = t.message ?: "未知错误"
+            AppLog.w("ManualExport", "配置数据导出失败: $msg", t)
             LocalTaskResult(false, false, 0, RESULT_FAILED, msg)
         }
     }

@@ -18,6 +18,8 @@ class PointRepository(private val context: Context) {
 
     fun countAll(): Int = db.count()
 
+    fun geofencesForExport(): List<GeofenceZone> = db.geofences()
+
     fun datasetUpdatedAt(): Long = prefs.getLong("dataset_updated_at", 0L)
 
     fun forEachRecord(action: (StoredPoint) -> Unit) = db.forEachRecord(action)

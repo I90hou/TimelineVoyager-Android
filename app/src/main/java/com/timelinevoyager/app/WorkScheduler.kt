@@ -43,24 +43,39 @@ object WorkScheduler {
     private fun fmt(ms: Long): String =
         SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA).format(Date(ms))
 
-    /** 下一次触发时间；关闭或缺少目标文件时返回 0。 */
+    /** 下一次触发时间；关闭或缺少可执行目标时返回 0。 */
     fun nextTrigger(s: SettingsStore, direction: String, now: Long = System.currentTimeMillis()): Long {
         val freq: String
         val time: String
         val weekday: Int
         val monthDay: Int
-        val uri: String
         if (direction == DIRECTION_IMPORT) {
             freq = s.localImportFreq; time = s.localImportTime
             weekday = s.localImportWeekday; monthDay = s.localImportMonthDay
-            uri = s.localImportFolderUri
         } else {
             freq = s.localExportFreq; time = s.localExportTime
             weekday = s.localExportWeekday; monthDay = s.localExportMonthDay
-            uri = s.localExportFolderUri
         }
-        if (freq == "off" || freq.isBlank() || uri.isBlank()) return 0L
+        if (freq == "off" || freq.isBlank() || !hasTarget(s, direction)) return 0L
         return computeNextTrigger(freq, time, weekday, monthDay, now)
+    }
+
+    /** 当前定时计划是否已经选择可执行目标：本地文件夹 URI，或已配置的 WebDAV 账号与目录。 */
+    fun hasTarget(s: SettingsStore, direction: String): Boolean {
+        return if (direction == DIRECTION_IMPORT) {
+            if (s.localImportBackend == "webdav") {
+                s.webDavConfig().isConfigured && s.webDavImportFolderPath.isNotBlank()
+            } else s.localImportFolderUri.isNotBlank()
+        } else {
+            if (s.localExportBackend == "webdav") {
+                s.webDavConfig().isConfigured && s.webDavExportFolderPath.isNotBlank()
+            } else s.localExportFolderUri.isNotBlank()
+        }
+    }
+
+    fun backendLabel(s: SettingsStore, direction: String): String {
+        val webdav = if (direction == DIRECTION_IMPORT) s.localImportBackend == "webdav" else s.localExportBackend == "webdav"
+        return if (webdav) "WebDAV 云端" else "本地文件夹"
     }
 
     fun reschedule(ctx: Context) {
@@ -75,7 +90,7 @@ object WorkScheduler {
         wm.cancelAllWorkByTag(tag(direction))
         val next = nextTrigger(s, direction)
         if (next == 0L) {
-            AppLog.i("WorkScheduler", "${label(direction)}未开启或未选择文件夹，已取消定时任务")
+            AppLog.i("WorkScheduler", "${label(direction)}未开启或未选择目标，已取消定时任务")
             return
         }
         enqueueAt(c, direction, next)
@@ -116,7 +131,7 @@ object WorkScheduler {
         val s = SettingsStore(c)
         val next = nextTrigger(s, direction)
         if (next == 0L) {
-            AppLog.i("WorkScheduler", "${label(direction)}计划已关闭或无目标文件夹，不再安排下一次")
+            AppLog.i("WorkScheduler", "${label(direction)}计划已关闭或无目标位置，不再安排下一次")
             return
         }
         enqueueAt(c, direction, next)
@@ -221,26 +236,27 @@ object WorkScheduler {
         else -> "周一"
     }
 
-    private fun label(direction: String) = if (direction == DIRECTION_IMPORT) "本地导入" else "本地备份"
+    private fun label(direction: String) = if (direction == DIRECTION_IMPORT) "定时导入" else "定时导出"
 
     fun describeSummary(s: SettingsStore, direction: String): String {
         val freq: String
         val time: String
         val weekday: Int
         val monthDay: Int
-        val uri: String
         if (direction == DIRECTION_IMPORT) {
             freq = s.localImportFreq; time = s.localImportTime
             weekday = s.localImportWeekday; monthDay = s.localImportMonthDay
-            uri = s.localImportFolderUri
         } else {
             freq = s.localExportFreq; time = s.localExportTime
             weekday = s.localExportWeekday; monthDay = s.localExportMonthDay
-            uri = s.localExportFolderUri
         }
         val offLabel = if (direction == DIRECTION_IMPORT) "关闭（仍可手动导入）" else "关闭（仍可手动备份）"
         if (freq == "off") return offLabel
-        if (uri.isBlank()) return "未选择文件夹"
+        if (!hasTarget(s, direction)) {
+            val webdav = if (direction == DIRECTION_IMPORT) s.localImportBackend == "webdav" else s.localExportBackend == "webdav"
+            return if (!webdav) "未选择文件夹"
+            else if (!s.webDavConfig().isConfigured) "未配置 WebDAV 连接" else "未选择云端目录"
+        }
         val t = formatTime(time)
         return when (freq) {
             "daily" -> "每天 $t"

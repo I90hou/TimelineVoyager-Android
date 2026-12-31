@@ -854,17 +854,19 @@ class LocationTrackingService : Service() {
         val brand = TimeTrekLocale.brand(this)
         val stateText = when (notificationStateKey()) {
             "unavailable" -> TimeTrekLocale.tr(this, "等待定位服务", "Waiting for location")
-            "paused" -> TimeTrekLocale.tr(this, "暂停中", "Paused")
+            "paused" -> TimeTrekLocale.tr(this, "记录中（暂停中）", "Recording (Paused)")
             else -> TimeTrekLocale.tr(this, "记录中", "Recording")
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setContentTitle("$brand $stateText")
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setNumber(0)
             .setBadgeIconType(NotificationCompat.BADGE_ICON_NONE)
             .setShowWhen(false)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
     }
 
@@ -876,11 +878,15 @@ class LocationTrackingService : Service() {
         return START_STICKY
     }
 
-    /** 通知只在“记录中 / 已暂停 / 等待定位服务”状态切换时刷新，不再随每个定位点更新。 */
-    private fun refreshNotification() {
+    /**
+     * 通知在“记录中 / 记录中（暂停中） / 等待定位服务”状态切换时刷新；
+     * 处于围栏暂停期间由心跳强制重发同一持续通知（setOnlyAlertOnce + 静默通道），
+     * 即使系统或桌面误清理了通知也会自动恢复，确保暂停时仍能确认服务存活。
+     */
+    private fun refreshNotification(force: Boolean = false) {
         if (destroyed || lifecycle.state != TrackingLifecycleState.RUNNING) return
         val state = notificationStateKey()
-        if (state == lastNotificationState) return
+        if (!force && state == lastNotificationState) return
         lastNotificationState = state
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification())
     }
@@ -977,7 +983,7 @@ class LocationTrackingService : Service() {
             putExtra(EXTRA_QUALITY_DEGRADED, qualityDegraded)
             putExtra(EXTRA_PROVIDER_UNAVAILABLE, active && providerUnavailable)
         })
-        if (active) refreshNotification()
+        if (active) refreshNotification(force = geofencePaused)
     }
 
     private fun clearRuntimeCoordinates() {

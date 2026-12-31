@@ -33,6 +33,8 @@ import com.timelinevoyager.app.data.PointRepository
 import com.timelinevoyager.app.data.SettingsStore
 import com.timelinevoyager.app.data.StartupSceneCache
 import com.timelinevoyager.app.data.TrackPoint
+import com.timelinevoyager.app.data.WebDavEntry
+import com.timelinevoyager.app.data.WebDavSyncStorage
 import com.timelinevoyager.app.data.GeofenceZone
 import com.timelinevoyager.app.feature.FeatureRegistry
 import com.timelinevoyager.app.feature.GpsTrackerFeature
@@ -1555,13 +1557,20 @@ class TvAppState(
         } catch (_: Throwable) { null } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "import.dat"
     }
 
-    fun exportTo(uri: Uri, format: String, mode: String = ExportFormat.MODE_FULL) {
+    fun exportTo(
+        uri: Uri,
+        format: String,
+        mode: String = ExportFormat.MODE_FULL,
+        onDone: ((Boolean) -> Unit)? = null
+    ) {
         scope.launch {
             busyText = "正在导出 ${ExportFormat.label(format)}…"
+            var ok = false
             try {
                 val result = withContext(Dispatchers.IO) {
                     LocalAutoSync.exportToUri(context, repo, uri, format, ExportFormat.MODE_FULL)
                 }
+                ok = result.ok
                 if (format == ExportFormat.JSON) localIoVersion++
                 showMessage(
                     when {
@@ -1576,7 +1585,104 @@ class TvAppState(
                 showMessage("导出失败：${t.message ?: "未知错误"}", 4000)
             } finally {
                 busyText = null
+                onDone?.invoke(ok)
             }
+        }
+    }
+
+    /** 手动导出配置数据到独立 JSON 文件（不包含位置点与 WebDAV 凭据）。 */
+    fun exportConfigTo(uri: Uri) {
+        scope.launch {
+            busyText = "正在导出配置数据…"
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    LocalAutoSync.exportConfigToUri(context, repo, uri)
+                }
+                showMessage(if (result.ok) result.message else "配置数据导出失败：${result.message}", if (result.ok) 4200 else 4500)
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                AppLog.e("Export", "配置数据导出失败", t)
+                showMessage("配置数据导出失败：${t.message ?: "未知错误"}", 4500)
+            } finally {
+                busyText = null
+            }
+        }
+    }
+
+    fun setImportBackend(backend: String) {
+        settings.localImportBackend = backend
+        WorkScheduler.reschedule(context)
+        localIoVersion++
+    }
+
+    fun setExportBackend(backend: String) {
+        settings.localExportBackend = backend
+        WorkScheduler.reschedule(context)
+        localIoVersion++
+    }
+
+    /** 保存 WebDAV 服务器与凭据（仅本机 SharedPreferences）；URL 改变时清空旧目录选择。 */
+    fun saveWebDavConfig(url: String, username: String, password: String) {
+        val cleanUrl = url.trim()
+        val changedUrl = settings.webDavUrl != cleanUrl
+        settings.webDavUrl = cleanUrl
+        settings.webDavUsername = username
+        settings.webDavPassword = password
+        if (changedUrl) {
+            settings.webDavImportFolderPath = ""
+            settings.webDavExportFolderPath = ""
+        }
+        WorkScheduler.reschedule(context)
+        localIoVersion++
+    }
+
+    fun setWebDavScheduleFolder(direction: String, path: String) {
+        val clean = path.trim().ifBlank { "/" }.let { if (it.startsWith("/")) it else "/$it" }
+            .replace(Regex("/+"), "/").trimEnd('/').ifBlank { "/" }
+        if (direction == WorkScheduler.DIRECTION_IMPORT) settings.webDavImportFolderPath = clean
+        else settings.webDavExportFolderPath = clean
+        WorkScheduler.reschedule(context)
+        localIoVersion++
+        showMessage("已选择云端目录：$clean", 2800)
+    }
+
+    fun testWebDavConnection(onDone: (String?) -> Unit) {
+        scope.launch {
+            busyText = "正在测试 WebDAV 连接…"
+            val error = try {
+                withContext(Dispatchers.IO) {
+                    val config = settings.webDavConfig()
+                    if (!config.isConfigured) throw IllegalArgumentException("请先填写 WebDAV 服务器地址")
+                    WebDavSyncStorage(config, context.cacheDir).testConnection()
+                    null
+                }
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                AppLog.w("WebDav", "连接测试失败", t)
+                t.message ?: "未知错误"
+            } finally {
+                busyText = null
+            }
+            if (error == null) {
+                showMessage("WebDAV 连接成功", 3000)
+                onDone?.invoke(null)
+            } else {
+                showMessage("WebDAV 连接失败：$error", 4500)
+                onDone?.invoke(error)
+            }
+        }
+    }
+
+    fun listWebDavEntries(path: String, onDone: (Result<List<WebDavEntry>>) -> Unit) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val config = settings.webDavConfig()
+                    if (!config.isConfigured) throw IllegalArgumentException("尚未配置 WebDAV 连接")
+                    WebDavSyncStorage(config, context.cacheDir).listEntries(path)
+                }
+            }
+            onDone(result)
         }
     }
 
@@ -1674,8 +1780,9 @@ class TvAppState(
             return
         }
         emptyFolderSnapshotPending = false
+        val backend = settings.localImportBackend
         scope.launch {
-            busyText = "正在导入本地文件夹…"
+            busyText = if (backend == "webdav") "正在从 WebDAV 导入…" else "正在导入本地文件夹…"
             val plannedAt = System.currentTimeMillis()
             settings.localImportPlannedAt = plannedAt
             try {
@@ -1704,13 +1811,13 @@ class TvAppState(
                     }
                     else -> {
                         localIoVersion++
-                        showMessage("本地导入失败：${result.message}", 4500)
+                        showMessage(if (backend == "webdav") "WebDAV 导入失败：${result.message}" else "本地导入失败：${result.message}", 4500)
                     }
                 }
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 AppLog.e("LocalImport", "本地导入流程失败", t)
-                showMessage("本地导入失败：${t.message ?: "未知错误"}", 4500)
+                showMessage(if (backend == "webdav") "WebDAV 导入失败：${t.message ?: "未知错误"}" else "本地导入失败：${t.message ?: "未知错误"}", 4500)
             } finally {
                 busyText = null
             }
@@ -1722,18 +1829,19 @@ class TvAppState(
             showMessage("当前有任务正在进行，请稍候", 2200)
             return
         }
+        val backend = settings.localExportBackend
         scope.launch {
-            busyText = "正在备份到本地文件夹…"
+            busyText = if (backend == "webdav") "正在备份到 WebDAV…" else "正在备份到本地文件夹…"
             val plannedAt = System.currentTimeMillis()
             settings.localExportPlannedAt = plannedAt
             try {
                 val result = withContext(Dispatchers.IO) { LocalAutoSync.exportNow(context, repo) }
                 localIoVersion++
-                showMessage(if (result.ok) result.message else "本地导出失败：${result.message}", if (result.ok) 3600 else 4500)
+                showMessage(if (result.ok) result.message else if (backend == "webdav") "WebDAV 导出失败：${result.message}" else "本地导出失败：${result.message}", if (result.ok) 3600 else 4500)
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 AppLog.e("LocalExport", "本地导出流程失败", t)
-                showMessage("本地导出失败：${t.message ?: "未知错误"}", 4500)
+                showMessage(if (backend == "webdav") "WebDAV 导出失败：${t.message ?: "未知错误"}" else "本地导出失败：${t.message ?: "未知错误"}", 4500)
             } finally {
                 busyText = null
             }

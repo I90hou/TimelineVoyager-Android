@@ -60,6 +60,11 @@ class LocalTaskWorker(appContext: Context, params: WorkerParameters) : Worker(ap
         val retryable = result.result != LocalAutoSync.RESULT_EMPTY_SNAPSHOT &&
             !result.message.contains("尚未选择导入文件夹") &&
             !result.message.contains("尚未选择导出文件夹") &&
+            !result.message.contains("尚未配置 WebDAV") &&
+            !result.message.contains("尚未选择 WebDAV") &&
+            !result.message.contains("WebDAV 认证失败") &&
+            !result.message.contains("WebDAV 没有访问权限") &&
+            !result.message.contains("WebDAV 地址") &&
             !result.message.contains("重新选择") &&
             !result.message.contains("不可用")
         if (retryable && runAttemptCount < MAX_RETRY) {

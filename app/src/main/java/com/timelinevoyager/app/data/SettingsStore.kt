@@ -248,4 +248,48 @@ class SettingsStore(context: Context) {
     var localExportLastMessage: String
         get() = prefs.getString("local_export_last_message", "") ?: ""
         set(v) { prefs.edit().putString("local_export_last_message", v).apply() }
+
+    // ---------- 定时导入 / 导出的云端 WebDAV 配置（新增字段使用 cloud_ 前缀，避免与旧版遗留键冲突） ----------
+
+    /** local / webdav；定时导入的数据来源 */
+    var localImportBackend: String
+        get() = prefs.getString("local_import_backend", "local")?.takeIf { it == "webdav" } ?: "local"
+        set(v) { prefs.edit().putString("local_import_backend", if (v == "webdav") "webdav" else "local").apply() }
+
+    /** local / webdav；定时导出的目标位置 */
+    var localExportBackend: String
+        get() = prefs.getString("local_export_backend", "local")?.takeIf { it == "webdav" } ?: "local"
+        set(v) { prefs.edit().putString("local_export_backend", if (v == "webdav") "webdav" else "local").apply() }
+
+    var webDavUrl: String
+        get() = prefs.getString("cloud_webdav_url", "") ?: ""
+        set(v) { prefs.edit().putString("cloud_webdav_url", v.trim()).apply() }
+
+    var webDavUsername: String
+        get() = prefs.getString("cloud_webdav_username", "") ?: ""
+        set(v) { prefs.edit().putString("cloud_webdav_username", v).apply() }
+
+    /** 仅保存在本机 SharedPreferences，不写入手动导出的配置文件；allowBackup=false。 */
+    var webDavPassword: String
+        get() = prefs.getString("cloud_webdav_password", "") ?: ""
+        set(v) { prefs.edit().putString("cloud_webdav_password", v).apply() }
+
+    /** 云端导入目录（相对服务器地址的绝对路径，如 /TimeTrek/import） */
+    var webDavImportFolderPath: String
+        get() = prefs.getString("cloud_webdav_import_path", "") ?: ""
+        set(v) { prefs.edit().putString("cloud_webdav_import_path", normalizeWebDavPath(v)).apply() }
+
+    /** 云端导出目录（实际备份写入其下 TimeTrekBackup 子目录） */
+    var webDavExportFolderPath: String
+        get() = prefs.getString("cloud_webdav_export_path", "") ?: ""
+        set(v) { prefs.edit().putString("cloud_webdav_export_path", normalizeWebDavPath(v)).apply() }
+
+    fun webDavConfig(): WebDavConfig = WebDavConfig(webDavUrl.trim(), webDavUsername, webDavPassword)
+
+    private fun normalizeWebDavPath(raw: String): String {
+        val cleaned = raw.trim().replace('\\', '/')
+        if (cleaned.isBlank() || cleaned == "/") return if (cleaned.isBlank()) "" else "/"
+        val withSlash = if (cleaned.startsWith("/")) cleaned else "/$cleaned"
+        return withSlash.replace(Regex("/+"), "/").trimEnd('/').ifBlank { "/" }
+    }
 }

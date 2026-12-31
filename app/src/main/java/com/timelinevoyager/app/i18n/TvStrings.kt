@@ -224,9 +224,12 @@ object TvStrings {
         Regex("^间隔≤(.+)分$") to { m -> "Max gap ≤ ${m.groupValues[1]} min" },
         Regex("^距离≤(.+)km$") to { m -> "Distance ≤ ${m.groupValues[1]} km" },
         Regex("^速度≤(.+)km/h$") to { m -> "Speed ≤ ${m.groupValues[1]} km/h" },
-        Regex("^每(周[一二三四五六日]) (.+)$") to { m -> "Every ${translateEnglish(m.groupValues[1])} ${m.groupValues[2]}" },
-        Regex("^每天 (.+)$") to { m -> "Daily ${m.groupValues[1]}" },
-        Regex("^每月 (\\d+) 日 (.+)$") to { m -> "Day ${m.groupValues[1]} monthly ${m.groupValues[2]}" },
+        Regex("^每(周[一二三四五六日]) (.+?)（(.+)）$") to { m -> "Every ${translateEnglish(m.groupValues[1])} ${m.groupValues[2]} (${translateEnglish(m.groupValues[3])})" },
+        Regex("^每(周[一二三四五六日]) (.+)$") to { m -> "Every ${translateEnglish(m.groupValues[1])} ${translateEnglish(m.groupValues[2])}" },
+        Regex("^每天 (.+?)（(.+)）$") to { m -> "Daily ${m.groupValues[1]} (${translateEnglish(m.groupValues[2])})" },
+        Regex("^每天 (.+)$") to { m -> "Daily ${translateEnglish(m.groupValues[1])}" },
+        Regex("^每月 (\\d+) 日 (.+?)（(.+)）$") to { m -> "Day ${m.groupValues[1]} monthly ${m.groupValues[2]} (${translateEnglish(m.groupValues[3])})" },
+        Regex("^每月 (\\d+) 日 (.+)$") to { m -> "Day ${m.groupValues[1]} monthly ${translateEnglish(m.groupValues[2])}" },
         Regex("^(周[一二三四五六日]) (.+)$") to { m -> "${translateEnglish(m.groupValues[1])} ${m.groupValues[2]}" },
         Regex("^自动(导入|备份)未开启$") to { m -> "Auto ${translateEnglish(m.groupValues[1])} is off" },
         Regex("^下次(导入|备份)：(.+)$") to { m -> "Next ${translateEnglish(m.groupValues[1])}: ${m.groupValues[2]}" },
@@ -247,6 +250,31 @@ object TvStrings {
             "${MONTHS[mo - 1]} ${m.groupValues[1]}"
         },
         Regex("^(\\d{4})年$") to { m -> m.groupValues[1] },
+        Regex("^已导出配置数据：应用设置与 (\\d+) 个地理围栏（回读校验通过）$") to { m ->
+            "Exported config data: app settings and ${m.groupValues[1]} geofences (read-back verified)"
+        },
+        Regex("^已选择云端目录：(.+)$") to { m -> "Cloud folder selected: ${m.groupValues[1]}" },
+        Regex("^当前目录：(.+)$") to { m -> "Current folder: ${m.groupValues[1]}" },
+        Regex("^读取云端目录失败：(.+)$") to { m -> "Failed to read cloud folder: ${translateEnglish(m.groupValues[1])}" },
+        Regex("^WebDAV 连接失败：(.+)$") to { m -> "WebDAV connection failed: ${translateEnglish(m.groupValues[1])}" },
+        Regex("^配置数据导出失败：(.+)$") to { m -> "Config export failed: ${translateEnglish(m.groupValues[1])}" },
+        Regex("^WebDAV 导入失败：(.+)$") to { m -> "WebDAV import failed: ${translateEnglish(m.groupValues[1])}" },
+        Regex("^WebDAV 导出失败：(.+)$") to { m -> "WebDAV export failed: ${translateEnglish(m.groupValues[1])}" },
+        Regex("^创建云端目录失败（HTTP (\\d+)）$") to { m -> "Failed to create cloud folder (HTTP ${m.groupValues[1]})" },
+        Regex("^创建云端文件失败（HTTP (\\d+)）$") to { m -> "Failed to create cloud file (HTTP ${m.groupValues[1]})" },
+        Regex("^上传云端文件失败（HTTP (\\d+)）$") to { m -> "Failed to upload cloud file (HTTP ${m.groupValues[1]})" },
+        Regex("^读取云端文件失败（HTTP (\\d+)）$") to { m -> "Failed to read cloud file (HTTP ${m.groupValues[1]})" },
+        Regex("^访问云端目录失败（HTTP (\\d+)）$") to { m -> "Failed to access cloud folder (HTTP ${m.groupValues[1]})" },
+        Regex("^无法连接 WebDAV 服务器：(.+)$") to { m -> "Cannot reach WebDAV server: ${translateEnglish(m.groupValues[1])}" },
+        Regex("^(访问云端目录|上传云端文件|读取云端文件|执行 WebDAV 操作)失败（HTTP (\\d+)）(.*)$") to { m ->
+            val action = when (m.groupValues[1]) {
+                "访问云端目录" -> "Access cloud folder"
+                "上传云端文件" -> "Upload cloud file"
+                "读取云端文件" -> "Read cloud file"
+                else -> "Perform WebDAV operation"
+            }
+            action + " failed (HTTP " + m.groupValues[2] + ")" + m.groupValues[3]
+        },
         Regex("^(\\d{4}) 年$") to { m -> m.groupValues[1] },
         Regex("^(\\d{1,2})月$") to { m ->
             val mo = m.groupValues[1].toInt().coerceIn(1, 12)

@@ -19,6 +19,8 @@ interface SyncFolder {
     val exists: Boolean
     val isDirectory: Boolean
     val canWrite: Boolean
+    /** 云端目标每次生成唯一新文件名时可直接写入正式文件，避免“先传临时文件再整份重传”；失败由调用方删除。 */
+    val preferDirectWrite: Boolean get() = false
     fun listFiles(): List<SyncFile>
     fun findFile(name: String): SyncFile?
     fun findDirectory(name: String): SyncFolder?
