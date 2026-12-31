@@ -221,15 +221,21 @@ object LiveRequestPolicy {
 }
 
 /**
- * 围栏暂停期间的固定低功耗退出检测策略：只保留检测离开围栏所需的 fused/balanced 60 秒定位，
- * 不开放用户配置，也不应用前台的 5 秒实时刷新覆盖。
+ * 围栏暂停期间的退出检测策略：用高精度稀疏定位确认离开围栏（暂停期间仍不落库）。
+ * 后台固定 60 秒，回到前台缩短为 5 秒实时刷新；watchdog 在长时间无回调时主动单次高精度探测，
+ * 避免系统对低功耗请求延迟投递导致一直无法发现离开围栏。
  */
 object PauseLocationPolicy {
     const val INTERVAL_MS = 60_000L
+    const val WATCHDOG_SILENCE_MS = 90_000L
+    const val WATCHDOG_RETRY_MS = 90_000L
     const val MIN_DISTANCE_METERS = 0f
 
-    fun intervalMs(strategyIntervalMs: Long, appInForeground: Boolean, geofencePaused: Boolean): Long =
-        if (geofencePaused) INTERVAL_MS else LiveRequestPolicy.requestIntervalMs(strategyIntervalMs, appInForeground)
+    fun intervalMs(strategyIntervalMs: Long, appInForeground: Boolean, geofencePaused: Boolean): Long = when {
+        geofencePaused && appInForeground -> LiveRequestPolicy.FOREGROUND_LIVE_INTERVAL_MS
+        geofencePaused -> INTERVAL_MS
+        else -> LiveRequestPolicy.requestIntervalMs(strategyIntervalMs, appInForeground)
+    }
 
     fun minDistanceMeters(strategyMinDistanceMeters: Float, appInForeground: Boolean, geofencePaused: Boolean): Float =
         if (geofencePaused) MIN_DISTANCE_METERS
@@ -238,7 +244,8 @@ object PauseLocationPolicy {
     fun preferGpsProvider(strategyPreferGps: Boolean, geofencePaused: Boolean): Boolean =
         if (geofencePaused) false else strategyPreferGps
 
-    fun useHighAccuracy(geofencePaused: Boolean): Boolean = !geofencePaused
+    /** 暂停期间也必须保持高精度，系统才会真正启动 GNSS/fused 定位流来确认离开围栏。 */
+    fun useHighAccuracy(geofencePaused: Boolean): Boolean = true
 }
 
 /** watchdog 连续失败退避：首次 2 分钟，随后 5 分钟，多次失败封顶 10 分钟。 */

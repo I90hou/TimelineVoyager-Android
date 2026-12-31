@@ -573,28 +573,33 @@ class LocationTrackingService : Service() {
         }
     }
 
-    /** 长时间无回调或静止期间定期单次重新定位，防止定位流静默锁死；围栏暂停期间不做无效探测。 */
+    /** 长时间无回调或静止期间定期单次重新定位，防止定位流静默锁死；围栏暂停期间同样需要探测以发现离开围栏。 */
     private fun maybeRedetect(now: Long, token: LifecycleToken) {
         if (lifecycle.state != TrackingLifecycleState.RUNNING || !lifecycle.accepts(token)) return
         val snapshot = sampling.snapshot()
-        if (snapshot.geofencePausedZoneId != null) {
-            cancelPendingWatchdog()
-            return
-        }
+        val geofencePaused = snapshot.geofencePausedZoneId != null
         val req = currentRequest ?: return
         val lastActivity = maxOf(lastCallbackAtMs, listenerSinceMs)
         if (lastActivity <= 0L) return
         val silence = now - lastActivity
         val stationary = snapshot.state.stationary
-        val threshold = DynamicSamplingController.redetectThresholdMs(
-            stationary = stationary,
-            intervalMs = req.intervalMs,
-            noCallbackYet = lastCallbackAtMs <= 0L
-        )
+        val threshold = if (geofencePaused) {
+            PauseLocationPolicy.WATCHDOG_SILENCE_MS
+        } else {
+            DynamicSamplingController.redetectThresholdMs(
+                stationary = stationary,
+                intervalMs = req.intervalMs,
+                noCallbackYet = lastCallbackAtMs <= 0L
+            )
+        }
         val baseProbeGap = minOf(threshold, STATIONARY_REDETECT_MS)
-        val probeGap = WatchdogBackoff.probeGapMs(baseProbeGap, watchdogFailureStreak)
+        val probeGap = if (geofencePaused) {
+            PauseLocationPolicy.WATCHDOG_RETRY_MS
+        } else {
+            WatchdogBackoff.probeGapMs(baseProbeGap, watchdogFailureStreak)
+        }
         if (silence >= threshold && now - lastSingleFixAtMs >= probeGap) {
-            AppLog.i("GpsTracker", "定位静默 ${silence}ms（阈值 ${threshold}ms，静止=${stationary}），触发单次重新检测")
+            AppLog.i("GpsTracker", "定位静默 ${silence}ms（阈值 ${threshold}ms，静止=${stationary}，围栏暂停=${geofencePaused}），触发单次重新检测")
             cancelPendingWatchdog()
             val runnable = Runnable {
                 pendingWatchdogRunnable = null
@@ -643,12 +648,12 @@ class LocationTrackingService : Service() {
         val preferGps = PauseLocationPolicy.preferGpsProvider(strategy.preferGpsProvider, geofencePaused)
         val provider = chooseProvider(preferGps) ?: return null
         // 前台可见时缩短定位回调间隔，让当前位置标记及时移动；是否落库仍由采样 Actor 的速度档位门控。
-        // 围栏暂停时固定用 fused + balanced、60 秒，只负责确认离开围栏，不按前台实时刷新覆盖。
-        val live = !geofencePaused && isAppInForeground()
+        // 围栏暂停时保持高精度以确认真实启动 GNSS/fused：后台 60 秒稀疏确认，回到前台临时缩短为 5 秒。
+        val appInForeground = isAppInForeground()
         return RequestParams(
             provider = provider,
-            intervalMs = PauseLocationPolicy.intervalMs(strategy.intervalMs, live, geofencePaused),
-            minDistanceMeters = PauseLocationPolicy.minDistanceMeters(strategy.minDistanceMeters.toFloat(), live, geofencePaused),
+            intervalMs = PauseLocationPolicy.intervalMs(strategy.intervalMs, appInForeground, geofencePaused),
+            minDistanceMeters = PauseLocationPolicy.minDistanceMeters(strategy.minDistanceMeters.toFloat(), appInForeground, geofencePaused),
             preferGpsProvider = preferGps,
             highAccuracy = PauseLocationPolicy.useHighAccuracy(geofencePaused)
         )
@@ -816,13 +821,19 @@ class LocationTrackingService : Service() {
     /** 请求一次即时定位：仅在开始记录、定位静默看门狗或静止定期复检时调用。 */
     private fun requestSingleFix(reason: String, token: LifecycleToken) {
         if (!lifecycle.accepts(token)) return
-        if (reason == "watchdog" && sampling.snapshot().geofencePausedZoneId != null) return
         if (!hasLocationPermission()) {
             beginStop(clearIntent = true, reason = "permission_lost")
             return
         }
-        val strategy = sampling.snapshot().requestStrategy
-        val provider = currentRequest?.provider ?: chooseProvider(strategy.preferGpsProvider) ?: return
+        val snapshot = sampling.snapshot()
+        val geofencePaused = snapshot.geofencePausedZoneId != null
+        val strategy = snapshot.requestStrategy
+        // 围栏暂停时看门狗改用 GPS 单次定位，绕过 fused 对低功耗请求的延迟投递，确保能确认离开围栏。
+        val provider = if (reason == "watchdog" && geofencePaused) {
+            chooseProvider(preferGps = true) ?: currentRequest?.provider ?: chooseProvider(strategy.preferGpsProvider)
+        } else {
+            currentRequest?.provider ?: chooseProvider(strategy.preferGpsProvider)
+        } ?: return
         val now = System.currentTimeMillis()
         val started = singleFixRequests.request(
             provider = provider,
@@ -1159,7 +1170,7 @@ class LocationTrackingService : Service() {
 
         private const val HEARTBEAT_INTERVAL_MS = 15_000L
         private const val STATIONARY_REDETECT_MS = 120_000L
-        private const val SINGLE_FIX_TIMEOUT_MS = 20_000L
+        private const val SINGLE_FIX_TIMEOUT_MS = 30_000L
         private const val MAX_JOURNAL_BYTES = 512_000L
         private const val ACTOR_DESTROY_TIMEOUT_MS = 2_500L
     }

@@ -355,10 +355,10 @@ class LocationRequestManagerTest {
         assertEquals(listOf(1234L, 1234L), scheduler.delays)
         assertEquals(2L, manager.activeToken()!!.requestId)
     }
-    @Test fun pausePolicyUsesBalanced60sAndIgnoresForegroundShortening() {
+    @Test fun pausePolicyUsesHighAccuracySparseAndForegroundShortening() {
         assertTrue(PauseLocationPolicy.useHighAccuracy(false))
-        assertFalse(PauseLocationPolicy.useHighAccuracy(true))
-        assertEquals(60_000L, PauseLocationPolicy.intervalMs(5_000L, appInForeground = true, geofencePaused = true))
+        assertTrue(PauseLocationPolicy.useHighAccuracy(true))
+        assertEquals(5_000L, PauseLocationPolicy.intervalMs(5_000L, appInForeground = true, geofencePaused = true))
         assertEquals(60_000L, PauseLocationPolicy.intervalMs(30_000L, appInForeground = false, geofencePaused = true))
         assertEquals(30_000L, PauseLocationPolicy.intervalMs(30_000L, appInForeground = false, geofencePaused = false))
         assertEquals(5_000L, PauseLocationPolicy.intervalMs(30_000L, appInForeground = true, geofencePaused = false))
@@ -366,6 +366,8 @@ class LocationRequestManagerTest {
         assertEquals(30f, PauseLocationPolicy.minDistanceMeters(30f, appInForeground = false, geofencePaused = false))
         assertFalse(PauseLocationPolicy.preferGpsProvider(true, geofencePaused = true))
         assertTrue(PauseLocationPolicy.preferGpsProvider(true, geofencePaused = false))
+        assertEquals(90_000L, PauseLocationPolicy.WATCHDOG_SILENCE_MS)
+        assertEquals(90_000L, PauseLocationPolicy.WATCHDOG_RETRY_MS)
     }
 
     @Test fun watchdogBackoffExtendsCooldownWithCap() {
