@@ -10,15 +10,12 @@ import kotlin.math.roundToLong
 
 /**
  * 回放路径规划：只保留带时间戳且连续的轨迹段。
- * - 相邻点时间间隔超过 30 分钟、速度超过 950km/h 或异常漂移视为断点；
+ * - 相邻点时间间隔超过 30 分钟、速度超过物理上限或无法延续的高速漂移点视为断点/剔除；
  * - 单点断段及少于 [MIN_RUN_POINTS] 个点的碎片段不参与回放，避免回放在多个离散点之间闪跳；
  * - 长空闲间隔在回放时间轴上压缩，段内按时间连续插值，避免位置突然跳动。
  */
 object PlaybackPath {
     private const val MAX_GAP_MS = 30 * 60 * 1000L
-    private const val MAX_SPEED_KMH = 950.0
-    private const val DRIFT_SPEED_KMH = 300.0
-    private const val DRIFT_DIST_KM = 5.0
     private const val SAME_TIME_MAX_DIST_KM = 0.05
     private const val MAX_EFFECTIVE_GAP_MS = 120_000L
     private const val MIN_EFFECTIVE_STEP_MS = 50L
@@ -67,16 +64,19 @@ object PlaybackPath {
         // 只回放真实轨迹；照片 EXIF 定位点与手动到访点不参与回放
         val timed = points.filter { it.time != null && !it.isDiscrete }.sortedBy { it.time }
         if (timed.size < 2) return emptyList()
+        // 先剔除“高速孤立跳点”，连续的高速段（高铁/飞机）会被保留。
+        val filtered = TrackMotionPolicy.filterDrift(timed)
+        if (filtered.size < 2) return emptyList()
         val rawRuns = ArrayList<List<TrackPoint>>()
         var cur = ArrayList<TrackPoint>()
-        cur.add(timed[0])
-        for (i in 1 until timed.size) {
-            if (isContinuous(timed[i - 1], timed[i])) {
-                cur.add(timed[i])
+        cur.add(filtered[0])
+        for (i in 1 until filtered.size) {
+            if (isContinuous(filtered[i - 1], filtered[i])) {
+                cur.add(filtered[i])
             } else {
                 if (cur.size >= MIN_RUN_POINTS) rawRuns.add(cur)
                 cur = ArrayList<TrackPoint>()
-                cur.add(timed[i])
+                cur.add(filtered[i])
             }
         }
         if (cur.size >= MIN_RUN_POINTS) rawRuns.add(cur)
@@ -129,8 +129,6 @@ object PlaybackPath {
         if (dt == 0L) return dist <= SAME_TIME_MAX_DIST_KM
         if (dt > MAX_GAP_MS) return false
         val speed = dist / (dt / 3600000.0)
-        if (speed > MAX_SPEED_KMH) return false
-        if (speed > DRIFT_SPEED_KMH && dist < DRIFT_DIST_KM) return false
-        return true
+        return speed <= TrackMotionPolicy.MAX_SPEED_KMH
     }
 }

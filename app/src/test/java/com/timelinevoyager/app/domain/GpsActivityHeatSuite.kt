@@ -382,14 +382,44 @@ class GpsActivityHeatSuite {
         assertEquals(0, jump.diagnostics.movementLinkCount)
         assertEquals(1, jump.diagnostics.isolatedPointCount)
 
-        // 3 km / 30 s = 360 km/h 且位移 <5 km：漂移跳点
-        val drift = build(listOf(p(30.0, 104.0, 0), p(30.027, 104.0, 30)))
+        // 离开 3km/30s（360km/h）后立即回到原位：无法延续的高速漂移点被剔除
+        val drift = build(listOf(p(30.0, 104.0, 0), p(30.027, 104.0, 30), p(30.0, 104.0, 60)))
         assertEquals(1, drift.diagnostics.jumpExcludedCount)
+        assertEquals(2, drift.diagnostics.validRecordCount)
         // 13 km / 60 s = 780 km/h，位移 >=5 km：合法飞行移动
         val flight = build(listOf(p(30.0, 104.0, 0), p(30.117, 104.0, 60)))
         assertEquals(0, flight.diagnostics.jumpExcludedCount)
         assertEquals(1, flight.diagnostics.movementLinkCount)
         assertEquals(1.0, flight.totalWeight(HeatBand.STREET), 1e-9)
+    }
+
+    @Test
+    fun highSpeedSequencesAreKeptWithoutJumpExclusion() {
+        fun latStep(km: Double) = km * 0.01 / haversineKm(30.0, 104.0, 30.01, 104.0)
+        val hsr = (0 until 6).map { i ->
+            p(30.0 + i * latStep(350.0 * 5.0 / 3600.0), 104.0, i * 5L)
+        }
+        val hsrScene = build(hsr)
+        assertEquals(0, hsrScene.diagnostics.jumpExcludedCount)
+        assertEquals(6, hsrScene.diagnostics.validRecordCount)
+        assertEquals(1, hsrScene.diagnostics.segmentCount)
+        assertEquals(5, hsrScene.diagnostics.movementLinkCount)
+
+        val plane = (0 until 6).map { i ->
+            p(30.0 + i * latStep(900.0 * 5.0 / 3600.0), 104.0, i * 5L)
+        }
+        val planeScene = build(plane)
+        assertEquals(0, planeScene.diagnostics.jumpExcludedCount)
+        assertEquals(6, planeScene.diagnostics.validRecordCount)
+        assertEquals(5, planeScene.diagnostics.movementLinkCount)
+
+        val windy = (0 until 6).map { i ->
+            p(30.0 + i * latStep(1000.0 * 5.0 / 3600.0), 104.0, i * 5L)
+        }
+        val windyScene = build(windy)
+        assertEquals(0, windyScene.diagnostics.jumpExcludedCount)
+        assertEquals(6, windyScene.diagnostics.validRecordCount)
+        assertEquals(5, windyScene.diagnostics.movementLinkCount)
     }
 
     @Test

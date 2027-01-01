@@ -61,12 +61,16 @@ class PlaybackPathSuite {
         val edgeRun = run(0, 5) + run(5, 5).map { it.copy(time = it.time!! + 30 * 60_000L - 10_000L) }
         assertEquals(1, PlaybackPath.build(edgeRun).size)
         val second = run(10, 5).map { it.copy(time = it.time!! + 300_000L) } // base+400s 起，与 extra 可连续
-        // 速度 > 950 km/h（1 秒移动约 0.9 km）→ 断
+        // 孤立超高速跳点（>1200km/h）应被剔除，不把前后连续轨迹打断
         val speedRun = run(0, 5) + pt(99, time = base + 41_000L, lat = 29.5 + 0.01, segment = "s1") + second
-        assertEquals(2, PlaybackPath.build(speedRun).size)
-        // 漂移：速度 > 300 km/h 且位移 < 5 km → 断
+        val speedRuns = PlaybackPath.build(speedRun)
+        assertEquals(1, speedRuns.size)
+        assertEquals(10, speedRuns[0].points.size)
+        // 漂移：高速短步后无法延续、回到原轨迹 → 剔除中间跳点，保留前后连续段
         val driftRun = run(0, 5) + pt(99, time = base + 45_000L, lat = 29.5 + 0.01, segment = "s1") + second
-        assertEquals(2, PlaybackPath.build(driftRun).size)
+        val driftRuns = PlaybackPath.build(driftRun)
+        assertEquals(1, driftRuns.size)
+        assertEquals(10, driftRuns[0].points.size)
         // 同时间戳且距离 > 0.05 km → 断；距离近 → 连续
         val farSame = run(0, 5) + pt(99, time = base + 40_000L, lat = 29.6) + second
         assertEquals(2, PlaybackPath.build(farSame).size)
@@ -110,10 +114,44 @@ class PlaybackPathSuite {
         assertTrue("duration 上限 12000ms", run.durationMs <= 12_000L)
         assertTrue(run.cumulativeMs.last() == run.effectiveSpanMs)
         // 小于 50ms 的步长按 50ms 计
-        // 10ms 步长（<50ms）且速度约 200km/h（低于 300km/h 漂移阈值）→ 连续
+        // 10ms 步长（<50ms）且速度约 200km/h（低于高速候选阈值）→ 连续
         val tiny = (0 until 5).map { i -> pt(i, time = base + i * 10L, lat = 29.5 + i * 0.000005) }
         val tinyRun = PlaybackPath.build(tiny).single()
         assertEquals(4 * 50L, tinyRun.effectiveSpanMs)
+    }
+
+    @Test fun highSpeedSequencesArePreservedAndDriftSpikeIsExcluded() {
+        fun latStep(km: Double) = km * 0.01 / com.timelinevoyager.app.domain.haversineKm(29.5, 106.5, 29.51, 106.5)
+        val hsr = (0 until 8).map { i ->
+            pt(i, time = base + i * 5_000L, lat = 29.5 + i * latStep(350.0 * 5.0 / 3600.0))
+        }
+        val hsrRuns = PlaybackPath.build(hsr)
+        assertEquals(1, hsrRuns.size)
+        assertEquals(8, hsrRuns[0].points.size)
+
+        val plane = (0 until 8).map { i ->
+            pt(i, time = base + i * 5_000L, lat = 29.5 + i * latStep(900.0 * 5.0 / 3600.0))
+        }
+        val planeRuns = PlaybackPath.build(plane)
+        assertEquals(1, planeRuns.size)
+        assertEquals(8, planeRuns[0].points.size)
+
+        // 顺风 1000km/h 连续巡航步也应保留
+        val windy = (0 until 6).map { i ->
+            pt(i, time = base + i * 5_000L, lat = 29.5 + i * latStep(1000.0 * 5.0 / 3600.0))
+        }
+        val windyRuns = PlaybackPath.build(windy)
+        assertEquals(1, windyRuns.size)
+        assertEquals(6, windyRuns[0].points.size)
+
+        // 连续轨迹中插入一个 2km/5s 的孤立漂移点 → 剔除后仍为一条完整回放
+        val normal = (0 until 10).map { i -> pt(i, time = base + i * 10_000L, lat = 29.5 + i * 0.0005) }
+        val withSpike = normal.toMutableList().apply {
+            add(4, pt(99, time = base + 35_000L, lat = 29.5 + 0.03))
+        }.sortedBy { it.time }
+        val runs = PlaybackPath.build(withSpike)
+        assertEquals(1, runs.size)
+        assertEquals(10, runs[0].points.size)
     }
 
     @Test fun maxRunsCapAt800() {

@@ -617,9 +617,6 @@ class GpsActivityHeatScene private constructor(
     }
 
     companion object {
-        private const val MAX_SPEED_KMH = 950.0
-        private const val DRIFT_SPEED_KMH = 300.0
-        private const val DRIFT_MIN_KM = 5.0
 
         fun build(
             points: List<TrackPoint>,
@@ -732,7 +729,8 @@ class GpsActivityHeatScene private constructor(
                 )
             }
 
-            val segments = ArrayList<ArrayList<GpsPoint>>()
+            // 先按分段和最大间隔切开，再在每个连续段内剔除无法延续的高速漂移点。
+            val rawSegments = ArrayList<ArrayList<GpsPoint>>()
             var current = ArrayList<GpsPoint>()
             var prev: GpsPoint? = null
             for (p in uniqueTime) {
@@ -744,24 +742,48 @@ class GpsActivityHeatScene private constructor(
                 val dt = p.time - prev.time
                 val segmentBreak = prev.segment != p.segment
                 if (segmentBreak || dt > profile.linkMaxGapMin * 60_000.0) {
-                    if (current.isNotEmpty()) segments.add(current)
+                    if (current.isNotEmpty()) rawSegments.add(current)
                     current = ArrayList()
                     current.add(p)
                     prev = p
                     continue
                 }
-                val dist = haversineMeters(prev.lat, prev.lng, p.lat, p.lng)
-                val speedKmh = (dist / 1000.0) / (dt / 3_600_000.0)
-                val abnormal = speedKmh > MAX_SPEED_KMH ||
-                    (speedKmh > DRIFT_SPEED_KMH && dist < DRIFT_MIN_KM * 1000.0)
-                if (abnormal) {
-                    jumpExcluded++
-                    continue
-                }
                 current.add(p)
                 prev = p
             }
-            if (current.isNotEmpty()) segments.add(current)
+            if (current.isNotEmpty()) rawSegments.add(current)
+
+            val segments = ArrayList<ArrayList<GpsPoint>>(rawSegments.size)
+            for (rawSeg in rawSegments) {
+                val seg = ArrayList<GpsPoint>(rawSeg.size)
+                for (p in rawSeg) {
+                    if (seg.isNotEmpty()) {
+                        val last = seg.last()
+                        val step = TrackMotionPolicy.step(last.lat, last.lng, last.time, p.lat, p.lng, p.time)
+                        if (step != null && step.speedKmh > TrackMotionPolicy.MAX_SPEED_KMH) {
+                            jumpExcluded++
+                            continue
+                        }
+                    }
+                    seg.add(p)
+                    while (seg.size >= 3) {
+                        val n = seg.size
+                        val a = seg[n - 3]
+                        val b = seg[n - 2]
+                        val c = seg[n - 1]
+                        if (TrackMotionPolicy.isDriftMiddle(
+                                a.lat, a.lng, a.time,
+                                b.lat, b.lng, b.time,
+                                c.lat, c.lng, c.time
+                            )
+                        ) {
+                            seg.removeAt(n - 2)
+                            jumpExcluded++
+                        } else break
+                    }
+                }
+                if (seg.isNotEmpty()) segments.add(seg)
+            }
 
             val acceptedAll = ArrayList<GpsPoint>()
             for (seg in segments) acceptedAll.addAll(seg)

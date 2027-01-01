@@ -45,10 +45,8 @@ data class StatsSummary(
 
 object StatsEngine {
 
-    private const val SPEED_MAX_KMH = 950.0       // 民航常见巡航速度上限
+    private const val SPEED_MAX_KMH = TrackMotionPolicy.MAX_SPEED_KMH
     private const val SPEED_MAX_GAP_MIN = 480.0   // 超过 8 小时视为断点
-    private const val DRIFT_SPEED_KMH = 300.0     // 高于此速度但位移不足视为漂移
-    private const val DRIFT_MIN_KM = 5.0
 
     private val dateFmt = DateTimeFormatter.ISO_LOCAL_DATE
 
@@ -56,7 +54,6 @@ object StatsEngine {
         if (distKm <= 0 || dtMin <= 0) return false
         if (dtMin > SPEED_MAX_GAP_MIN) return false
         if (speedKmh > SPEED_MAX_KMH) return false
-        if (speedKmh > DRIFT_SPEED_KMH && distKm < DRIFT_MIN_KM) return false
         return true
     }
 
@@ -117,13 +114,16 @@ object StatsEngine {
     private fun trackTimed(points: List<TrackPoint>): List<TrackPoint> =
         points.filter { it.time != null && !it.isDiscrete }.sortedBy { it.time }
 
+    private fun filteredTrack(points: List<TrackPoint>): List<TrackPoint> =
+        TrackMotionPolicy.filterDrift(trackTimed(points))
+
     /** 总里程：只累加符合连线规则的连续轨迹段；照片/到访点与跨段跳跃不计入。 */
     fun totalDistance(
         points: List<TrackPoint>,
         minGapKm: Double = 0.01,
         rule: LineRule = LineRules.DEFAULTS
     ): Double {
-        val track = trackTimed(points)
+        val track = filteredTrack(points)
         var total = 0.0
         for (i in 1 until track.size) {
             val a = track[i - 1]
@@ -136,7 +136,7 @@ object StatsEngine {
     }
 
     fun speedStats(timed: List<TrackPoint>, rule: LineRule = LineRules.DEFAULTS): SpeedStats {
-        val track = trackTimed(timed)
+        val track = filteredTrack(timed)
         if (track.size < 2) return SpeedStats(0.0, 0.0, 0)
         var sum = 0.0
         var maxSpeed = 0.0
@@ -221,7 +221,7 @@ object StatsEngine {
         val zone = ZoneId.systemDefault()
 
         // 总距离：只统计连续且符合连线规则的真实轨迹段（照片/到访点、跨段跳跃不计）
-        val track = trackTimed(timed)
+        val track = filteredTrack(timed)
         var totalDist = 0.0
         for (i in 1 until track.size) {
             val a = track[i - 1]
@@ -272,7 +272,7 @@ object StatsEngine {
             .toSortedMap()
             .map { (year, pts) ->
                 val ys = pts.sortedBy { it.time }
-                val yTrack = trackTimed(ys)
+                val yTrack = filteredTrack(ys)
                 var yd = 0.0
                 for (i in 1 until yTrack.size) {
                     val a = yTrack[i - 1]

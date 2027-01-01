@@ -345,9 +345,6 @@ class H3HeatScene private constructor(
         private const val EMPTY = "{\"type\":\"FeatureCollection\",\"features\":[]}"
         private const val MAX_LINK_GAP_MS = 30 * 60_000L
         private const val MAX_DWELL_GAP_MS = 30 * 60_000L
-        private const val MAX_SPEED_KMH = 950.0
-        private const val DRIFT_SPEED_KMH = 300.0
-        private const val DRIFT_MIN_KM = 5.0
         private const val MAX_INTERPOLATION_STEPS = 8000
         private const val VIEWPORT_PAD_RATIO = 0.16
         private const val MAX_CACHE_ENTRIES = 24
@@ -372,21 +369,24 @@ class H3HeatScene private constructor(
             else -> 11
         }
 
-        private fun buildRuns(points: List<TrackPoint>): List<List<TrackPoint>> {
+        internal fun buildRuns(points: List<TrackPoint>): List<List<TrackPoint>> {
             val timed = points.filter { it.time != null }.sortedBy { it.time }
             if (timed.isEmpty()) return emptyList()
+            val filtered = TrackMotionPolicy.filterDrift(timed) { a, b ->
+                !a.isDiscrete && !b.isDiscrete && a.segment == b.segment
+            }
             val out = ArrayList<ArrayList<TrackPoint>>(256)
             var cur = ArrayList<TrackPoint>(256)
-            cur.add(timed[0])
-            for (i in 1 until timed.size) {
-                val a = timed[i - 1]
-                val b = timed[i]
+            cur.add(filtered[0])
+            for (i in 1 until filtered.size) {
+                val a = filtered[i - 1]
+                val b = filtered[i]
                 val dt = (b.time ?: 0L) - (a.time ?: 0L)
                 if (dt < 0L) continue
                 val dist = haversineKm(a.lat, a.lng, b.lat, b.lng)
                 val speed = if (dt > 0L) dist / (dt / 3_600_000.0) else 0.0
                 val gapTooBig = dt > MAX_LINK_GAP_MS
-                val abnormal = dt > 0L && (speed > MAX_SPEED_KMH || (speed > DRIFT_SPEED_KMH && dist < DRIFT_MIN_KM))
+                val abnormal = dt > 0L && speed > TrackMotionPolicy.MAX_SPEED_KMH
                 // 照片/到访点作为独立单点贡献热力，不与前后轨迹插值相连；不同 trkseg 也不跨段插值
                 val hardBreak = a.isDiscrete || b.isDiscrete || a.segment != b.segment
                 if (hardBreak || gapTooBig || abnormal) {

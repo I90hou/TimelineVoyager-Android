@@ -23,9 +23,10 @@ data class LineRule(
     val maxSpeedKmh: Double = 300.0,
     val noTimeIsolated: Boolean = true,
     val allowRail: Boolean = true,
-    val rail: Band = Band(30.0, 600.0, 120.0, 360.0, 240.0),
+    // 5 秒一采的高铁单步位移远小于 30 km，不设最小距离门槛；连续性由后处理漂移过滤把关。
+    val rail: Band = Band(0.0, 600.0, 120.0, 360.0, 240.0),
     val allowFlight: Boolean = true,
-    val flight: Band = Band(400.0, 4000.0, 250.0, 950.0, 480.0),
+    val flight: Band = Band(400.0, 4000.0, 250.0, TrackMotionPolicy.MAX_SPEED_KMH, 480.0),
     val allowCar: Boolean = true,
     val car: Band = Band(30.0, 600.0, 25.0, 130.0, 240.0)
 ) {
@@ -139,6 +140,16 @@ object LineRules {
         Preset("all", "全部连线", "不做断线判断，相邻轨迹点依次相连；照片/到访点与不同 GPX 分段仍不连", ALL)
     )
 
+    /** 5 秒一采的巡航飞机单步位移只有 1–2 km，达不到 flight.minKm 的长航段门槛，但速度处于巡航区间。 */
+    private fun matchesCruiseFlightShortStep(distKm: Double, dtMin: Double, speedKmh: Double, band: Band): Boolean {
+        if (distKm <= 0 || dtMin <= 0 || band.maxKm <= 0) return false
+        if (band.maxGapMin <= 0 || dtMin > band.maxGapMin) return false
+        if (band.maxSpeed <= 0 || band.maxSpeed < band.minSpeed) return false
+        if (distKm > band.maxKm) return false
+        val minCruiseSpeed = max(band.minSpeed, 700.0)
+        return speedKmh >= minCruiseSpeed && speedKmh <= band.maxSpeed
+    }
+
     private fun matchesBand(distKm: Double, dtMin: Double, speedKmh: Double, band: Band): Boolean {
         if (band.minKm < 0 || band.maxKm <= 0 || band.maxKm < band.minKm) return false
         if (band.minSpeed < 0 || band.maxSpeed <= 0 || band.maxSpeed < band.minSpeed) return false
@@ -176,7 +187,8 @@ object LineRules {
 
         if (dtMin <= 0 || speed == null) return false
         if (rule.allowRail && matchesBand(dist, dtMin, speed, rule.rail)) return true
-        if (rule.allowFlight && matchesBand(dist, dtMin, speed, rule.flight)) return true
+        if (rule.allowFlight && (matchesBand(dist, dtMin, speed, rule.flight) ||
+                matchesCruiseFlightShortStep(dist, dtMin, speed, rule.flight))) return true
         if (rule.allowCar && matchesBand(dist, dtMin, speed, rule.car)) return true
         return false
     }
@@ -187,6 +199,7 @@ object LineRules {
      */
     fun buildRuns(points: List<TrackPoint>, rule: LineRule = DEFAULTS, maxPoints: Int = 30000): List<List<TrackPoint>> {
         val connectable = points.filter { !it.isDiscrete }
+            .let { if (rule.enabled) TrackMotionPolicy.filterDrift(it) else it }
         val total = connectable.size
         if (total < 2) return emptyList()
         val runs = ArrayList<IntArray>()

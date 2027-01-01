@@ -82,6 +82,34 @@ class H3HeatJvmSuite {
         assertTrue(vp.json.contains("\"features\":[]"))
     }
 
+    @Test fun buildRunsKeepsHighSpeedSequencesAndDropsDriftSpike() {
+        val base = 1_700_000_000_000L
+        fun latStep(km: Double) = km * 0.01 / com.timelinevoyager.app.domain.haversineKm(29.5, 106.5, 29.51, 106.5)
+        fun seq(kmPerStep: Double, n: Int) = (0 until n).map { i ->
+            TrackPoint(29.5 + i * latStep(kmPerStep), 106.5, base + i * 5_000L)
+        }
+        val hsr = H3HeatScene.buildRuns(seq(350.0 * 5.0 / 3600.0, 6))
+        assertEquals(1, hsr.size)
+        assertEquals(6, hsr[0].size)
+        val plane = H3HeatScene.buildRuns(seq(900.0 * 5.0 / 3600.0, 6))
+        assertEquals(1, plane.size)
+        assertEquals(6, plane[0].size)
+        val windy = H3HeatScene.buildRuns(seq(1000.0 * 5.0 / 3600.0, 6))
+        assertEquals(1, windy.size)
+        assertEquals(6, windy[0].size)
+
+        // 离开 2km / 5s 后回到原轨迹：中间漂移点剔除，不产生单点断段
+        val drift = listOf(
+            TrackPoint(29.5, 106.5, base),
+            TrackPoint(29.5 + latStep(2.0), 106.5, base + 5_000L),
+            TrackPoint(29.5, 106.5, base + 10_000L)
+        )
+        val driftRuns = H3HeatScene.buildRuns(drift)
+        assertEquals(1, driftRuns.size)
+        assertEquals(2, driftRuns[0].size)
+        assertTrue(driftRuns[0].none { it.lat > 29.5 + 0.001 })
+    }
+
     @Test fun emptySceneResultIsCachedPerResolutionAndViewport() {
         val scene = H3HeatScene.fromPoints(emptyList())
         val view = GeoBounds(29.0, 30.0, 106.0, 107.0)

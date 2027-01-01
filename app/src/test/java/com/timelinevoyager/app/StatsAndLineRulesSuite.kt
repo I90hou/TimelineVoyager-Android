@@ -95,10 +95,28 @@ class StatsAndLineRulesSuite {
         assertFalse(LineRules.shouldConnect(near, nearNext.copy(time = base + 6 * 60_000L)))
         // 距离/时间超限且不满足高铁/飞机/汽车任一例外（约 100km / 5h = 20km/h）→ 断
         assertFalse(LineRules.shouldConnect(near, pt(29.5 + 0.9, 106.5, base + 300 * 60_000L)))
-        // 速度超限（base maxSpeed 300）：10km / 1min = 600km/h，但 drift/car/flight 规则？
-        // 10km 1min：baseBreak 速度>300；rail 需 minKm=30 不满足；flight 需 minKm=400；car 需 maxSpeed=130 不满足 → false
+        // 速度超限（base maxSpeed 300）：10km / 1min = 600km/h；
+        // rail 超过 360km/h、flight 未达 400km 且未达 700km/h 巡航短步门槛、car 超过 130km/h → false
         assertFalse(LineRules.shouldConnect(near, pt(29.5 + 0.09, 106.5, base + 60_000L)))
     }
+
+    @Test fun defaultRuleConnectsHighSpeedRailAndCruiseFlightShortSteps() {
+        val a = pt(29.5, 106.5, base)
+        fun latForKm(km: Double): Double = 29.5 + km * 0.01 / haversineKm(29.5, 106.5, 29.51, 106.5)
+        // 350 km/h × 5s ≈ 486m（<5km 且 <30km）：应通过高铁例外连接
+        val hsrStep = ab(350.0, 5.0)
+        assertTrue("350km/h 5秒高铁步应连线", LineRules.shouldConnect(a, pt(latForKm(hsrStep), 106.5, base + 5_000L)))
+        // 隧道 17km / 3min ≈ 340km/h：应通过高铁例外连接
+        assertTrue(LineRules.shouldConnect(a, pt(latForKm(17.0), 106.5, base + 180_000L)))
+        // 缺口超过 5min 且距离不足 30km：17km / 5.1min ≈ 200km/h，由无最小距离门槛的高铁例外兜底
+        assertTrue(LineRules.shouldConnect(a, pt(latForKm(17.0), 106.5, base + 306_000L)))
+        // 900 km/h × 5s = 1.25km 巡航飞机短步：保留
+        assertTrue(LineRules.shouldConnect(a, pt(latForKm(1.25), 106.5, base + 5_000L)))
+        // 顺风 1000 km/h × 5s ≈ 1.39km：不再被 950 上限丢掉
+        assertTrue(LineRules.shouldConnect(a, pt(latForKm(1000.0 * 5.0 / 3600.0), 106.5, base + 5_000L)))
+    }
+
+    private fun ab(speedKmh: Double, seconds: Double): Double = speedKmh * seconds / 3600.0
 
     @Test fun shouldConnectAllowsConfiguredBandsAndRejectsInvalidBands() {
         val a = pt(29.5, 106.5, base)
@@ -184,12 +202,41 @@ class StatsAndLineRulesSuite {
         // 不足两点/全离散 → 0 样本
         assertEquals(0, StatsEngine.speedStats(listOf(pt(29.5, 106.5, base))).samples)
         assertEquals(0, StatsEngine.speedStats(listOf(pt(29.5, 106.5, base), pt(29.51, 106.5, base + 60_000L, kind = KIND_PHOTO))).samples)
-        // 不合法速度（漂移/超高速）被 shouldConnect 或 isPlausibleSpeed 排除
-        assertFalse(StatsEngine.isPlausibleSpeed(0.5, 0.1, 301.0)) // >300km/h 且 <5km
-        assertFalse(StatsEngine.isPlausibleSpeed(10.0, 1.0, 1000.0))
+        // 高速短步不再仅凭 300/5 判漂移；只拒绝超物理上限与超长间隔
+        assertTrue(StatsEngine.isPlausibleSpeed(0.486, 5.0 / 60.0, 350.0))
+        assertTrue(StatsEngine.isPlausibleSpeed(10.0, 1.0, 1000.0))
+        assertFalse(StatsEngine.isPlausibleSpeed(10.0, 1.0, 1300.0))
         assertFalse(StatsEngine.isPlausibleSpeed(10.0, 600.0, 1.0))
         assertFalse(StatsEngine.isPlausibleSpeed(0.0, 1.0, 0.0))
         assertTrue(StatsEngine.isPlausibleSpeed(10.0, 10.0, 60.0))
+    }
+
+    @Test fun highSpeedContinuityCountsDistanceAndSpeedWhileDriftIsRemoved() {
+        fun latStep(km: Double) = km * 0.01 / haversineKm(29.5, 106.5, 29.51, 106.5)
+        // 高铁 350km/h × 5s × 4 步：4 × 0.486km ≈ 1.944km
+        val hsr = (0 until 5).map { i ->
+            pt(29.5 + i * latStep(350.0 * 5.0 / 3600.0), 106.5, base + i * 5_000L)
+        }
+        val hsrDist = StatsEngine.totalDistance(hsr)
+        assertEquals(4 * 350.0 * 5.0 / 3600.0, hsrDist, 0.03)
+        val hsrSpeed = StatsEngine.speedStats(hsr)
+        assertEquals(4, hsrSpeed.samples)
+        assertEquals(350.0, hsrSpeed.avgKmh, 3.0)
+        assertEquals(350.0, hsrSpeed.maxKmh, 3.0)
+        // 飞机 900km/h × 5s（1.25km/步）
+        val plane = (0 until 5).map { i ->
+            pt(29.5 + i * latStep(900.0 * 5.0 / 3600.0), 106.5, base + i * 5_000L)
+        }
+        assertEquals(5.0, StatsEngine.totalDistance(plane), 0.05)
+        assertEquals(900.0, StatsEngine.speedStats(plane).avgKmh, 6.0)
+        // 真漂移：离开 3km / 30s 后立即回到原位，剔除中间跳点，不计里程与速度
+        val drift = listOf(
+            pt(29.5, 106.5, base),
+            pt(29.5 + latStep(3.0), 106.5, base + 30_000L),
+            pt(29.5, 106.5, base + 60_000L)
+        )
+        assertEquals(0.0, StatsEngine.totalDistance(drift), 1e-6)
+        assertEquals(0, StatsEngine.speedStats(drift).samples)
     }
 
     @Test fun computeSummaryCountsDistanceDaysRegionsAndYears() {
