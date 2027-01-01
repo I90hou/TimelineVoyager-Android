@@ -45,6 +45,8 @@ class MapController(private val context: Context) {
     private var pendingBoundsMinZoom: Double? = null
     private var pendingBoundsMaxZoom: Double? = null
     private var pendingFocus: Triple<Double, Double, Double>? = null
+    /** 底部面板当前覆盖高度（像素），用于取景和定位时避开时间轴等底部内容。 */
+    private var bottomOverlayPx: Int = 0
     var onBearingChanged: ((Float) -> Unit)? = null
     var onCameraSettled: ((Double, GeoBounds?) -> Unit)? = null
     var onUserZoomChanged: ((Double) -> Unit)? = null
@@ -70,6 +72,7 @@ class MapController(private val context: Context) {
     var lastGpsHeatPlacement: String = ""
         private set
     private var playbackJson: String = GeoJsonBuilder.EMPTY
+    private var timelineHighlightJson: String = GeoJsonBuilder.EMPTY
     private var heatVisible: Boolean = false
     private var adminCountyJson: String = EMPTY_ADMIN
     private var adminProvinceJson: String = EMPTY_ADMIN
@@ -98,6 +101,9 @@ class MapController(private val context: Context) {
         private const val SRC_DOTS = "tv-dots-src"
         private const val SRC_HEAT = "tv-heat-src"
         private const val SRC_PLAYBACK = "tv-playback-src"
+        private const val SRC_TIMELINE_HIGHLIGHT = "tv-timeline-highlight-src"
+        private const val LAYER_TIMELINE_LINE = "tv-timeline-highlight-line"
+        private const val LAYER_TIMELINE_POINT = "tv-timeline-highlight-point"
         private const val SRC_GEOFENCES = "tv-geofences-src"
         private const val SRC_CURRENT_LOCATION = "tv-current-location-src"
         private const val LAYER_HEAT = "tv-heat-layer"
@@ -273,6 +279,7 @@ class MapController(private val context: Context) {
             GeoJsonOptions().withTolerance(0.05f).withBuffer(64).withMaxZoom(20)
         ))
         st.addSource(GeoJsonSource(SRC_PLAYBACK, playbackJson))
+        st.addSource(GeoJsonSource(SRC_TIMELINE_HIGHLIGHT, timelineHighlightJson))
         st.addSource(GeoJsonSource(SRC_GEOFENCES, geofencesJson))
         st.addSource(GeoJsonSource(SRC_CURRENT_LOCATION, currentLocationJson))
 
@@ -422,6 +429,25 @@ class MapController(private val context: Context) {
                 PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
             )
         )
+        // 时间轴选中的行程/停留高亮：暖橙色与蓝灰轨迹区分，风格沿用现有深色描边
+        st.addLayer(
+            LineLayer(LAYER_TIMELINE_LINE, SRC_TIMELINE_HIGHLIGHT).withProperties(
+                PropertyFactory.lineColor(Color.parseColor("#FFB020")),
+                PropertyFactory.lineOpacity(1.0f),
+                PropertyFactory.lineWidth(5.0f),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+            )
+        )
+        st.addLayer(
+            CircleLayer(LAYER_TIMELINE_POINT, SRC_TIMELINE_HIGHLIGHT).withProperties(
+                PropertyFactory.circleRadius(9.0f),
+                PropertyFactory.circleColor(Color.parseColor("#FFB020")),
+                PropertyFactory.circleStrokeWidth(3.0f),
+                PropertyFactory.circleStrokeColor(Color.WHITE),
+                PropertyFactory.circleStrokeOpacity(1.0f)
+            )
+        )
         st.addLayer(
             CircleLayer(LAYER_DOTS, SRC_DOTS).withProperties(
                 PropertyFactory.circleRadius(3.2f),
@@ -519,6 +545,7 @@ class MapController(private val context: Context) {
         // 若当前有激活热力模式，applyHeatVisibility（主题切换时立即执行、首屏由 gate 调度）直接写入缓存 JSON，
         // 避免样式重载时先清空再回灌造成闪烁与额外大字符串拷贝。
         st.getSourceAs<GeoJsonSource>(SRC_PLAYBACK)?.setGeoJson(playbackJson)
+        st.getSourceAs<GeoJsonSource>(SRC_TIMELINE_HIGHLIGHT)?.setGeoJson(timelineHighlightJson)
         st.getSourceAs<GeoJsonSource>(SRC_GEOFENCES)?.setGeoJson(geofencesJson)
         st.getSourceAs<GeoJsonSource>(SRC_CURRENT_LOCATION)?.setGeoJson(currentLocationJson)
         heatSourceShown = false
@@ -597,6 +624,12 @@ class MapController(private val context: Context) {
     fun setDotsJson(json: String) {
         dotsJson = json
         style?.getSourceAs<GeoJsonSource>(SRC_DOTS)?.setGeoJson(json)
+    }
+
+    /** 设置时间轴选中高亮（停留点位或行程 LineString）；null 清除。 */
+    fun setTimelineHighlight(json: String?) {
+        timelineHighlightJson = json ?: GeoJsonBuilder.EMPTY
+        style?.getSourceAs<GeoJsonSource>(SRC_TIMELINE_HIGHLIGHT)?.setGeoJson(timelineHighlightJson)
     }
 
     fun setGeofencesJson(json: String) {
@@ -763,6 +796,11 @@ class MapController(private val context: Context) {
         (st.getLayer(LAYER_DOTS) as? CircleLayer)?.setProperties(PropertyFactory.visibility(baseVis))
     }
 
+    /** 由界面在底部面板尺寸变化时更新，地图聚焦/取景时避开被面板遮住的区域。 */
+    fun setBottomOverlayPx(px: Int) {
+        bottomOverlayPx = px.coerceAtLeast(0)
+    }
+
     fun fitPoints(points: List<TrackPoint>) {
         val b = boundsOf(points) ?: return
         fitBounds(b)
@@ -814,7 +852,8 @@ class MapController(private val context: Context) {
         val left = (32 * density).toInt()
         val right = (32 * density).toInt()
         val top = (130 * density).toInt()
-        val bottom = (height * 0.42f).toInt().coerceAtLeast((230 * density).toInt())
+        val baseBottom = (height * 0.42f).toInt().coerceAtLeast((230 * density).toInt())
+        val bottom = maxOf(baseBottom, bottomOverlayPx + (16 * density).toInt())
         val padding = if (left + right < width && top + bottom < height) {
             intArrayOf(left, top, right, bottom)
         } else {
@@ -853,7 +892,8 @@ class MapController(private val context: Context) {
             val left = (32 * density).toInt()
             val right = (32 * density).toInt()
             val top = (130 * density).toInt()
-            val bottom = (height * 0.42f).toInt().coerceAtLeast((230 * density).toInt())
+            val baseBottom = (height * 0.42f).toInt().coerceAtLeast((230 * density).toInt())
+            val bottom = maxOf(baseBottom, bottomOverlayPx + (16 * density).toInt())
             val update = if (left + right < width && top + bottom < height) {
                 CameraUpdateFactory.newLatLngBounds(llb, left, top, right, bottom)
             } else {
@@ -880,7 +920,30 @@ class MapController(private val context: Context) {
     }
 
     private fun focusInternal(lat: Double, lng: Double, zoom: Double) {
-        map?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), zoom), 600)
+        val m = map ?: return
+        val v = mapView
+        val density = context.resources.displayMetrics.density
+        val height = v?.height ?: 2200
+        val baseBottom = (height * 0.42f).toInt()
+        // 仅当底部面板比既有安全区更高（如展开时间轴）时，把目标点放到地图可见区域中心，
+        // 避免停留点或行程被面板遮住；未展开时保持原有居中聚焦行为。
+        val overlayBottom = if (bottomOverlayPx > baseBottom) bottomOverlayPx + (16 * density).toInt() else 0
+        val visibleHeight = if (overlayBottom > 0 && overlayBottom < height) height - overlayBottom else height
+        val desiredY = visibleHeight / 2f
+        val deltaPx = height / 2.0 - desiredY
+        val target = if (deltaPx > 1.0) {
+            // MapLibre 世界像素坐标：y 向南增大；把相机目标向南移动 deltaPx，目标点即上移到可见区中心。
+            val world = 512.0 * Math.pow(2.0, zoom)
+            val latRad = Math.toRadians(lat)
+            val yNorm = 0.5 - Math.log(Math.tan(latRad) + 1.0 / Math.cos(latRad)) / (2.0 * Math.PI)
+            // MapLibre 世界像素以 dp 为基准，屏幕偏移需除以 density 再换算。
+            val newYNorm = yNorm + (deltaPx / density) / world
+            val newLat = Math.toDegrees(Math.atan(Math.sinh(Math.PI * (1.0 - 2.0 * newYNorm))))
+            if (newLat.isFinite()) LatLng(newLat, lng) else LatLng(lat, lng)
+        } else {
+            LatLng(lat, lng)
+        }
+        m.animateCamera(CameraUpdateFactory.newLatLngZoom(target, zoom), 600)
         pendingFocus = null
         cameraInitialized = true
     }

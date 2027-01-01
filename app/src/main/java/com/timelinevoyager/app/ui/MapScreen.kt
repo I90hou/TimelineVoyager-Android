@@ -118,6 +118,12 @@ import com.timelinevoyager.app.domain.ExplorationConfig
 import com.timelinevoyager.app.domain.HeatMode
 import com.timelinevoyager.app.domain.TimeDimension
 import com.timelinevoyager.app.domain.TimeSelection
+import com.timelinevoyager.app.domain.TimelineEvent
+import com.timelinevoyager.app.domain.TimelineStatus
+import com.timelinevoyager.app.domain.StayEvent
+import com.timelinevoyager.app.domain.TripEvent
+import com.timelinevoyager.app.domain.GapEvent
+import com.timelinevoyager.app.domain.TimelineConfidence
 import com.timelinevoyager.app.feature.GpsTrackerFeature
 import org.maplibre.android.maps.MapView
 import java.text.NumberFormat
@@ -169,6 +175,7 @@ fun TvMapView(controller: MapController, modifier: Modifier = Modifier) {
 fun MapScreen(state: TvAppState, onOpenSettings: () -> Unit, onRequestGpsPermission: (Boolean) -> Unit) {
     var showAttribution by remember { mutableStateOf(false) }
     var bottomChromeHeightPx by remember { mutableIntStateOf(0) }
+    var bottomOverlayHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val uriHandler = LocalUriHandler.current
 
@@ -230,6 +237,10 @@ fun MapScreen(state: TvAppState, onOpenSettings: () -> Unit, onRequestGpsPermiss
             )
         }
 
+        LaunchedEffect(bottomOverlayHeightPx, state.sheetExpanded) {
+            state.mapController.setBottomOverlayPx(bottomOverlayHeightPx)
+        }
+
         // 空数据提示
         if (!state.initialLoading && state.allPoints.isEmpty() && state.busyText == null) {
             Surface(
@@ -264,7 +275,10 @@ fun MapScreen(state: TvAppState, onOpenSettings: () -> Unit, onRequestGpsPermiss
             Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .onSizeChanged { if (!state.sheetExpanded) bottomChromeHeightPx = it.height }
+                .onSizeChanged {
+                    bottomOverlayHeightPx = it.height
+                    if (!state.sheetExpanded) bottomChromeHeightPx = it.height
+                }
         ) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
@@ -1473,17 +1487,23 @@ private fun StatsContent(state: TvAppState) {
         return
     }
 
-    // 时间跨度 & 离散点
-    StatCard(title = "数据概览") {
-        if (s.startTime != null && s.endTime != null) {
-            InfoLine("时间范围", "${formatDate(s.startTime)} 至 ${formatDate(s.endTime)}")
-        }
-        InfoLine("有时间的记录", "${formatInt(s.timedPoints)} 条")
-        if (s.untimedPoints > 0) InfoLine("离散点（无时间戳）", "${formatInt(s.untimedPoints)} 条")
-        if (s.photoPoints > 0) InfoLine("照片定位点", "${formatInt(s.photoPoints)} 条")
-        if (s.waypointPoints > 0) InfoLine("手动到访点", "${formatInt(s.waypointPoints)} 条")
-        if (s.mostActiveDay != null) {
-            InfoLine("最活跃一天", "${s.mostActiveDay.date} · ${formatDistance(s.mostActiveDay.distanceKm, unitSystem)} $distUnit")
+    val isDay = state.timeSelection is TimeSelection.Day
+    if (isDay) {
+        // 日维度：数据概览不再单列（折叠前已展示记录/里程等），有用的统计并入时间轴卡片
+        TimelineCard(state)
+    } else {
+        // 月度 / 年度 / 全部年份：保留数据概览；隐藏移动速度；常去地点放在区域分布、年度概览下面
+        StatCard(title = "数据概览") {
+            if (s.startTime != null && s.endTime != null) {
+                InfoLine("时间范围", "${formatDate(s.startTime)} 至 ${formatDate(s.endTime)}")
+            }
+            InfoLine("有时间的记录", "${formatInt(s.timedPoints)} 条")
+            if (s.untimedPoints > 0) InfoLine("离散点（无时间戳）", "${formatInt(s.untimedPoints)} 条")
+            if (s.photoPoints > 0) InfoLine("照片定位点", "${formatInt(s.photoPoints)} 条")
+            if (s.waypointPoints > 0) InfoLine("手动到访点", "${formatInt(s.waypointPoints)} 条")
+            if (s.mostActiveDay != null) {
+                InfoLine("最活跃一天", "${s.mostActiveDay.date} · ${formatDistance(s.mostActiveDay.distanceKm, unitSystem)} $distUnit")
+            }
         }
     }
 
@@ -1501,49 +1521,6 @@ private fun StatsContent(state: TvAppState) {
             }
         }
         ChinaProvinceStats(state)
-    }
-
-    // 常去地点
-    StatCard(title = "常去地点 · ${formatLength(500.0, unitSystem)} ${lengthUnitLabel(unitSystem)} 聚类") {
-        if (s.frequentPlaces.isEmpty()) {
-            Text("暂无（同一区域访问至少 10 次后会出现在这里）", color = TvColors.text2, fontSize = 13.sp)
-        } else {
-            s.frequentPlaces.take(5).forEach { place ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { state.focusPlace(place.lat, place.lng, 13.5) }
-                        .padding(vertical = 7.dp, horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Filled.LocationOn, null, tint = TvColors.accent, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            place.name ?: formatCoord(place.lat, place.lng),
-                            color = TvColors.text,
-                            fontSize = 13.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (place.name != null) {
-                            Text(formatCoord(place.lat, place.lng), color = TvColors.text3, fontSize = 11.sp)
-                        }
-                    }
-                    Text("${formatInt(place.count)} 次", color = TvColors.accent, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-                }
-            }
-        }
-    }
-
-    // 速度
-    StatCard(title = "移动速度") {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
-            SpeedItem(formatSpeed(s.speed.avgKmh, unitSystem), "平均 $speedUnit")
-            SpeedItem(formatSpeed(s.speed.maxKmh, unitSystem), "最高 $speedUnit")
-            SpeedItem(formatInt(s.speed.samples), "有效样本")
-        }
     }
 
     // 年度概览
@@ -1564,6 +1541,217 @@ private fun StatsContent(state: TvAppState) {
                 }
             }
         }
+    }
+
+    if (!isDay) {
+        // 常去地点：月度 / 年度 / 全部年份放在区域分布、年度概览之后
+        StatCard(title = "常去地点 · ${formatLength(500.0, unitSystem)} ${lengthUnitLabel(unitSystem)} 聚类") {
+            if (s.frequentPlaces.isEmpty()) {
+                Text("暂无（同一区域访问至少 10 次后会出现在这里）", color = TvColors.text2, fontSize = 13.sp)
+            } else {
+                s.frequentPlaces.take(5).forEach { place ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { state.focusPlace(place.lat, place.lng, 13.5) }
+                            .padding(vertical = 7.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.LocationOn, null, tint = TvColors.accent, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                place.name ?: formatCoord(place.lat, place.lng),
+                                color = TvColors.text,
+                                fontSize = 13.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (place.name != null) {
+                                Text(formatCoord(place.lat, place.lng), color = TvColors.text3, fontSize = 11.sp)
+                            }
+                        }
+                        Text("${formatInt(place.count)} 次", color = TvColors.accent, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimelineCard(state: TvAppState) {
+    val result = state.dayTimeline
+    val unitSystem = LocalUnitSystem.current
+    val distUnit = distanceUnitLabel(unitSystem)
+    val speedUnit = speedUnitLabel(unitSystem)
+    val s = state.stats
+    StatCard(title = "时间轴") {
+        if (result == null || result.events.isEmpty()) {
+            Text("当日暂无可分析的活动记录", color = TvColors.text2, fontSize = 13.sp)
+        } else {
+            val trips = result.trips
+            val totalTripKm = trips.sumOf { it.distanceMeters } / 1000.0
+            Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    buildString {
+                        append("${result.stays.size} 个停留 · ${trips.size} 段行程")
+                        if (trips.isNotEmpty()) append(" · ${formatDistance(totalTripKm, unitSystem)} $distUnit")
+                        if (result.gaps.isNotEmpty()) append(" · ${result.gaps.size} 段中断")
+                    },
+                    color = TvColors.text2,
+                    fontSize = 11.5.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                if (state.selectedTimelineEventId != null) {
+                    Text(
+                        "取消选中",
+                        color = TvColors.accent,
+                        fontSize = 11.5.sp,
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { state.selectTimelineEvent(null) }.padding(horizontal = 4.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            result.events.forEachIndexed { index, event ->
+                if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(TvColors.outline))
+                TimelineEventRow(
+                    event = event,
+                    selected = state.selectedTimelineEventId == event.id,
+                    distUnit = distUnit,
+                    speedUnit = speedUnit,
+                    unitSystem = unitSystem,
+                    onClick = { if (event !is GapEvent) state.selectTimelineEvent(if (state.selectedTimelineEventId == event.id) null else event) }
+                )
+            }
+            // 不参与时间轴分析的离散点/无时间点，在卡片底部用一行小字交代，不再占用独立“数据概览”
+            val extras = ArrayList<String>()
+            if (s.photoPoints > 0) extras.add("${formatInt(s.photoPoints)} 个照片定位点")
+            if (s.waypointPoints > 0) extras.add("${formatInt(s.waypointPoints)} 个手动到访点")
+            if (s.untimedPoints > 0) extras.add("${formatInt(s.untimedPoints)} 个无时间点")
+            if (extras.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text("另含 ${extras.joinToString(" · ")}", color = TvColors.text3, fontSize = 11.sp)
+            }
+            Spacer(Modifier.height(4.dp))
+            Text("点击停留定位地点，点击行程高亮对应路线", color = TvColors.text3, fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+private fun TimelineEventRow(
+    event: TimelineEvent,
+    selected: Boolean,
+    distUnit: String,
+    speedUnit: String,
+    unitSystem: String,
+    onClick: () -> Unit
+) {
+    val clickable = event !is GapEvent
+    val bg = if (selected) TvColors.accentDim else Color.Transparent
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg)
+            .clickable(enabled = clickable, onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) {
+            when (event) {
+                is StayEvent -> {
+                    Box(
+                        Modifier.size(24.dp).clip(CircleShape).border(1.5.dp, if (selected) TvColors.accent else TvColors.text2, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("${event.placeNumber}", color = if (selected) TvColors.accent else TvColors.text2, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                is TripEvent -> {
+                    val colors = listOf(TvColors.accent, TvColors.accent2, TvColors.success, TvColors.warn, Color(0xFFCE93D8), Color(0xFFFF8A80))
+                    Box(Modifier.size(9.dp).clip(CircleShape).background(colors[(event.tripNumber - 1).mod(colors.size)]))
+                }
+                is GapEvent -> {
+                    Box(Modifier.size(24.dp).clip(CircleShape).border(1.5.dp, TvColors.warn, CircleShape), contentAlignment = Alignment.Center) {
+                        Text("?", color = TvColors.warn, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    when (event) {
+                        is StayEvent -> "地点 ${event.placeNumber}"
+                        is TripEvent -> "行程 ${event.tripNumber}"
+                        is GapEvent -> "定位中断"
+                    },
+                    color = TvColors.text,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    formatTimelineRange(event.startTime, event.endTime),
+                    color = TvColors.text2,
+                    fontSize = 11.sp
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                when (event) {
+                    is StayEvent -> buildString {
+                        append(formatTimelineDuration(event.durationMs))
+                        if (event.linkedPhotos.isNotEmpty()) append(" · ${event.linkedPhotos.size} 张照片")
+                        if (event.confidence == TimelineConfidence.LOW) append(" · 定位质量低")
+                    }
+                    is TripEvent -> buildString {
+                        append("${formatDistance(event.distanceMeters / 1000.0, unitSystem)} $distUnit")
+                        append(" · ${formatTimelineDuration(event.durationMs)}")
+                        append(" · 均速 ${formatSpeed(event.avgSpeedKmh, unitSystem)} $speedUnit")
+                    }
+                    is GapEvent -> "${formatTimelineDuration(event.durationMs)} · 无法确定此段停留或行程"
+                },
+                color = if (event is GapEvent) TvColors.warn else TvColors.text2,
+                fontSize = 11.5.sp
+            )
+            if (event is TripEvent && event.status != TimelineStatus.CONFIRMED) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    if (event.status == TimelineStatus.INCOMPLETE) "边界不完整" else "无法确认为完整行程",
+                    color = TvColors.warn,
+                    fontSize = 10.5.sp
+                )
+            }
+        }
+    }
+}
+
+private fun formatTimelineRange(startTime: Long, endTime: Long): String {
+    val zone = ZoneId.systemDefault()
+    val s = Instant.ofEpochMilli(startTime).atZone(zone)
+    val e = Instant.ofEpochMilli(endTime).atZone(zone)
+    val hm = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
+    return if (s.toLocalDate() == e.toLocalDate()) {
+        "${s.format(hm)}–${e.format(hm)}"
+    } else {
+        val mdhm = DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.US)
+        "${s.format(mdhm)}–${e.format(mdhm)}"
+    }
+}
+
+private fun formatTimelineDuration(ms: Long): String {
+    val totalMinutes = (ms.coerceAtLeast(0L) / 60_000L)
+    val hours = totalMinutes / 60
+    val minutes = totalMinutes % 60
+    return when {
+        hours > 0 && minutes > 0 -> "${hours}小时 ${minutes}分钟"
+        hours > 0 -> "${hours}小时"
+        minutes > 0 -> "${minutes}分钟"
+        else -> "不足1分钟"
     }
 }
 
