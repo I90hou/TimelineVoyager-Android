@@ -70,6 +70,7 @@ class MapController(private val context: Context) {
     var lastGpsHeatPlacement: String = ""
         private set
     private var playbackJson: String = GeoJsonBuilder.EMPTY
+    private var timelineHighlightJson: String = GeoJsonBuilder.EMPTY
     private var heatVisible: Boolean = false
     private var adminCountyJson: String = EMPTY_ADMIN
     private var adminProvinceJson: String = EMPTY_ADMIN
@@ -98,6 +99,9 @@ class MapController(private val context: Context) {
         private const val SRC_DOTS = "tv-dots-src"
         private const val SRC_HEAT = "tv-heat-src"
         private const val SRC_PLAYBACK = "tv-playback-src"
+        private const val SRC_TIMELINE_HIGHLIGHT = "tv-timeline-highlight-src"
+        private const val LAYER_TIMELINE_LINE = "tv-timeline-highlight-line"
+        private const val LAYER_TIMELINE_POINT = "tv-timeline-highlight-point"
         private const val SRC_GEOFENCES = "tv-geofences-src"
         private const val SRC_CURRENT_LOCATION = "tv-current-location-src"
         private const val LAYER_HEAT = "tv-heat-layer"
@@ -273,6 +277,7 @@ class MapController(private val context: Context) {
             GeoJsonOptions().withTolerance(0.05f).withBuffer(64).withMaxZoom(20)
         ))
         st.addSource(GeoJsonSource(SRC_PLAYBACK, playbackJson))
+        st.addSource(GeoJsonSource(SRC_TIMELINE_HIGHLIGHT, timelineHighlightJson))
         st.addSource(GeoJsonSource(SRC_GEOFENCES, geofencesJson))
         st.addSource(GeoJsonSource(SRC_CURRENT_LOCATION, currentLocationJson))
 
@@ -422,6 +427,25 @@ class MapController(private val context: Context) {
                 PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
             )
         )
+        // 时间轴选中的行程/停留高亮：暖橙色与蓝灰轨迹区分，风格沿用现有深色描边
+        st.addLayer(
+            LineLayer(LAYER_TIMELINE_LINE, SRC_TIMELINE_HIGHLIGHT).withProperties(
+                PropertyFactory.lineColor(Color.parseColor("#FFB020")),
+                PropertyFactory.lineOpacity(1.0f),
+                PropertyFactory.lineWidth(5.0f),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+            )
+        )
+        st.addLayer(
+            CircleLayer(LAYER_TIMELINE_POINT, SRC_TIMELINE_HIGHLIGHT).withProperties(
+                PropertyFactory.circleRadius(9.0f),
+                PropertyFactory.circleColor(Color.parseColor("#FFB020")),
+                PropertyFactory.circleStrokeWidth(3.0f),
+                PropertyFactory.circleStrokeColor(Color.WHITE),
+                PropertyFactory.circleStrokeOpacity(1.0f)
+            )
+        )
         st.addLayer(
             CircleLayer(LAYER_DOTS, SRC_DOTS).withProperties(
                 PropertyFactory.circleRadius(3.2f),
@@ -519,6 +543,7 @@ class MapController(private val context: Context) {
         // 若当前有激活热力模式，applyHeatVisibility（主题切换时立即执行、首屏由 gate 调度）直接写入缓存 JSON，
         // 避免样式重载时先清空再回灌造成闪烁与额外大字符串拷贝。
         st.getSourceAs<GeoJsonSource>(SRC_PLAYBACK)?.setGeoJson(playbackJson)
+        st.getSourceAs<GeoJsonSource>(SRC_TIMELINE_HIGHLIGHT)?.setGeoJson(timelineHighlightJson)
         st.getSourceAs<GeoJsonSource>(SRC_GEOFENCES)?.setGeoJson(geofencesJson)
         st.getSourceAs<GeoJsonSource>(SRC_CURRENT_LOCATION)?.setGeoJson(currentLocationJson)
         heatSourceShown = false
@@ -597,6 +622,12 @@ class MapController(private val context: Context) {
     fun setDotsJson(json: String) {
         dotsJson = json
         style?.getSourceAs<GeoJsonSource>(SRC_DOTS)?.setGeoJson(json)
+    }
+
+    /** 设置时间轴选中高亮（停留点位或行程 LineString）；null 清除。 */
+    fun setTimelineHighlight(json: String?) {
+        timelineHighlightJson = json ?: GeoJsonBuilder.EMPTY
+        style?.getSourceAs<GeoJsonSource>(SRC_TIMELINE_HIGHLIGHT)?.setGeoJson(timelineHighlightJson)
     }
 
     fun setGeofencesJson(json: String) {

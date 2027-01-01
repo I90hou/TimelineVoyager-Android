@@ -29,6 +29,24 @@ object GeoJsonBuilder {
             p.lng + "," + p.lat + "]},\"properties\":{}}]}"
     }
 
+    /** 时间轴选中的停留高亮：单个点。 */
+    fun timelineStayJson(lat: Double, lng: Double): String =
+        "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"geometry\":{\"type\":\"Point\",\"coordinates\":[" +
+            lng + "," + lat + "]},\"properties\":{}}]}"
+
+    /** 时间轴选中的行程高亮：LineString，使用对应行程的原始轨迹点。 */
+    fun timelineTripJson(route: List<TrackPoint>): String {
+        if (route.size < 2) return EMPTY
+        val sb = StringBuilder(route.size * 24 + 96)
+        sb.append("{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"geometry\":{\"type\":\"LineString\",\"coordinates\":[")
+        for ((i, p) in route.withIndex()) {
+            if (i > 0) sb.append(',')
+            sb.append('[').append(p.lng).append(',').append(p.lat).append(']')
+        }
+        sb.append("]},\"properties\":{}}]}")
+        return sb.toString()
+    }
+
     /**
      * 轨迹折线 GeoJSON。
      *

@@ -68,6 +68,12 @@ import com.timelinevoyager.app.domain.STARTUP_DISTRICT_ZOOM
 import com.timelinevoyager.app.domain.SamplingZones
 import com.timelinevoyager.app.domain.SpeedZone
 import com.timelinevoyager.app.domain.StatsEngine
+import com.timelinevoyager.app.domain.TimelineAnalyzer
+import com.timelinevoyager.app.domain.TimelineEvent
+import com.timelinevoyager.app.domain.TimelineResult
+import com.timelinevoyager.app.domain.StayEvent
+import com.timelinevoyager.app.domain.TripEvent
+import com.timelinevoyager.app.domain.GapEvent
 import com.timelinevoyager.app.domain.StatsSummary
 import com.timelinevoyager.app.domain.TimeDimension
 import com.timelinevoyager.app.domain.TimeOptions
@@ -121,6 +127,11 @@ class TvAppState(
     /** 兼容既有按年筛选接口。 */
     val selectedYear: Int? get() = (timeSelection as? TimeSelection.Year)?.year
     var stats by mutableStateOf(StatsSummary())
+        private set
+    /** 每日时间轴分析结果（分析层派生数据，不写数据库）；非每日维度为 null。 */
+    var dayTimeline by mutableStateOf<TimelineResult?>(null)
+        private set
+    var selectedTimelineEventId by mutableStateOf<String?>(null)
         private set
     var rule by mutableStateOf(LineRules.DEFAULTS)
         private set
@@ -509,13 +520,17 @@ class TvAppState(
                 val adminDeferred = if (index != null) {
                     async(Dispatchers.Default) { index.summarize(filtered) }
                 } else null
+                val timelineDeferred = if (selection is TimeSelection.Day) {
+                    async(Dispatchers.Default) { TimelineAnalyzer.analyze(filtered, zone = zone) }
+                } else null
                 SceneResult(
                     filtered,
                     statsDeferred.await(),
                     tracksDeferred.await(),
                     dotsDeferred.await(),
                     h3Deferred?.await(),
-                    adminDeferred?.await() ?: ExplorationSummary()
+                    adminDeferred?.await() ?: ExplorationSummary(),
+                    timelineDeferred?.await()
                 )
             }
         } catch (t: Throwable) {
@@ -528,6 +543,12 @@ class TvAppState(
         if (gen != sceneGeneration) return
         visiblePoints = computed.visible
         stats = computed.stats
+        dayTimeline = computed.timeline
+        val activeId = selectedTimelineEventId
+        if (activeId != null && computed.timeline?.events?.none { it.id == activeId } != false) {
+            selectedTimelineEventId = null
+            mapController.setTimelineHighlight(null)
+        }
         adminSummary = computed.adminSummary
         adminSummaryVersion++
         adminRenderCache.clear()
@@ -607,7 +628,8 @@ class TvAppState(
         val tracksJson: String,
         val dotsJson: String,
         val heatScene: H3HeatScene?,
-        val adminSummary: ExplorationSummary
+        val adminSummary: ExplorationSummary,
+        val timeline: TimelineResult? = null
     )
 
     private data class AdminRenderResult(
@@ -2367,6 +2389,29 @@ class TvAppState(
 
     fun focusPlace(lat: Double, lng: Double, zoom: Double = 13.0) {
         mapController.focus(lat, lng, zoom)
+    }
+
+    /** 点击时间轴事件：停留定位到地点，行程高亮并适配路线范围，选中状态与地图保持一致。 */
+    fun selectTimelineEvent(event: TimelineEvent?) {
+        if (event == null) {
+            selectedTimelineEventId = null
+            mapController.setTimelineHighlight(null)
+            return
+        }
+        selectedTimelineEventId = event.id
+        when (event) {
+            is StayEvent -> {
+                mapController.setTimelineHighlight(GeoJsonBuilder.timelineStayJson(event.lat, event.lng))
+                mapController.focus(event.lat, event.lng, 15.0)
+            }
+            is TripEvent -> {
+                mapController.setTimelineHighlight(GeoJsonBuilder.timelineTripJson(event.route))
+                mapController.fitPoints(event.route)
+            }
+            is GapEvent -> {
+                mapController.setTimelineHighlight(null)
+            }
+        }
     }
 
     fun dismissMessage() {
