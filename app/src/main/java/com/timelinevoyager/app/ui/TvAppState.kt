@@ -947,6 +947,7 @@ class TvAppState(
         scope.launch {
             withContext(Dispatchers.IO) { DataOperationLock.withLock { repo.db.upsertGeofence(zone) } }
             refreshGeofences()
+            gpsTracker?.notifyGeofencesChanged()
             mapController.focus(zone.lat, zone.lng, 13.0)
             showMessage(if (prior == null) "已添加围栏：${zone.name}" else "已更新围栏：${zone.name}")
         }
@@ -956,6 +957,7 @@ class TvAppState(
         scope.launch {
             withContext(Dispatchers.IO) { DataOperationLock.withLock { repo.db.upsertGeofence(zone.copy(enabled = enabled)) } }
             refreshGeofences()
+            gpsTracker?.notifyGeofencesChanged()
         }
     }
 
@@ -963,6 +965,7 @@ class TvAppState(
         scope.launch {
             withContext(Dispatchers.IO) { DataOperationLock.withLock { repo.db.deleteGeofence(zone.id) } }
             refreshGeofences()
+            gpsTracker?.notifyGeofencesChanged()
             showMessage("已删除围栏：${zone.name}")
         }
     }

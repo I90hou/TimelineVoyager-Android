@@ -31,6 +31,8 @@ interface GpsTrackerFeature {
 
     fun refreshStatus()
     fun onLanguageChanged()
+    /** 围栏被增删改/启停后调用：让运行中的定位服务立即重算暂停状态，不等待下一次定位。 */
+    fun notifyGeofencesChanged()
     fun ensureOnOpen()
     fun restoreDesired()
     fun onStatusIntent(intent: Intent)
@@ -55,6 +57,7 @@ interface GpsTrackerFeature {
         const val ACTION_STOP = "com.timelinevoyager.app.action.STOP_GPS_TRACKING"
         const val ACTION_START = "com.timelinevoyager.app.action.START_GPS_TRACKING"
         const val ACTION_RECONFIGURE = "com.timelinevoyager.app.action.RECONFIGURE_GPS_TRACKING"
+        const val ACTION_GEOFENCES_CHANGED = "com.timelinevoyager.app.action.GEOFENCES_CHANGED"
         const val ACTION_DEBUG_MARK = "com.timelinevoyager.app.action.DEBUG_MARK_GPS_TRACKING"
         const val ACTION_RESTORE = "com.timelinevoyager.app.action.RESTORE_GPS_TRACKING"
         const val ACTION_START_HIKE = "com.timelinevoyager.app.action.START_HIKE_HIGH_ACCURACY"

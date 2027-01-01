@@ -330,6 +330,7 @@ class LocationTrackingService : Service() {
                 START_NOT_STICKY
             }
             ACTION_RECONFIGURE -> handleReconfigure()
+            ACTION_GEOFENCES_CHANGED -> handleGeofencesChanged()
             ACTION_SET_HIKE -> handleSetHike(intent)
             ACTION_LANGUAGE_CHANGED -> handleLanguageChanged()
             ACTION_DEBUG_MARK -> handleDebugMark()
@@ -406,6 +407,27 @@ class LocationTrackingService : Service() {
         if (state == TrackingLifecycleState.RUNNING) {
             applyConfiguration(token = lifecycle.token(), reason = "hike_toggle")
         }
+        return START_STICKY
+    }
+
+    /** 围栏被删除/禁用/修改后立即解除失效暂停并恢复常规定位策略，不依赖下一次定位点。 */
+    private fun handleGeofencesChanged(): Int {
+        val state = lifecycle.state
+        if (state != TrackingLifecycleState.RUNNING) {
+            return if (state == TrackingLifecycleState.STOPPED ||
+                state == TrackingLifecycleState.STOPPING ||
+                state == TrackingLifecycleState.DESTROYED
+            ) START_NOT_STICKY else START_STICKY
+        }
+        val token = lifecycle.token()
+        val enqueued = sampling.syncGeofences(System.currentTimeMillis()) { result ->
+            mainHandler.post {
+                if (destroyed || lifecycle.state != TrackingLifecycleState.RUNNING || !lifecycle.accepts(token)) return@post
+                applyRequest(force = true, strategy = result.snapshot.requestStrategy, token = token)
+                publishStatus(active = true)
+            }
+        }
+        if (!enqueued) return START_NOT_STICKY
         return START_STICKY
     }
 
@@ -1193,6 +1215,7 @@ class LocationTrackingService : Service() {
         const val ACTION_SET_HIKE = GpsTrackerFeature.ACTION_SET_HIKE
         const val EXTRA_HIKE_ENABLED = GpsTrackerFeature.EXTRA_HIKE_ENABLED
         const val ACTION_RECONFIGURE = GpsTrackerFeature.ACTION_RECONFIGURE
+        const val ACTION_GEOFENCES_CHANGED = GpsTrackerFeature.ACTION_GEOFENCES_CHANGED
         const val ACTION_LANGUAGE_CHANGED = "com.timelinevoyager.app.action.LANGUAGE_CHANGED"
         const val ACTION_DEBUG_MARK = GpsTrackerFeature.ACTION_DEBUG_MARK
         const val ACTION_RESTORE = GpsTrackerFeature.ACTION_RESTORE

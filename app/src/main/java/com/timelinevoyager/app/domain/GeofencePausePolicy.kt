@@ -22,6 +22,26 @@ data class GeofencePauseResult(
 )
 
 object GeofencePausePolicy {
+    /**
+     * 仅按围栏列表核对当前暂停围栏是否仍有效。
+     * 删除/禁用/关闭暂停属性的围栏无需等待下一次定位，必须立即解除暂停。
+     */
+    fun reconcile(previous: GeofencePauseState, zones: List<GeofenceZone>): GeofencePauseResult {
+        val pausedId = previous.pausedZoneId ?: return GeofencePauseResult(previous, shouldPause = false)
+        val active = zones.firstOrNull { it.id == pausedId && it.enabled && it.pauseRecording }
+        if (active != null) return GeofencePauseResult(previous, shouldPause = true)
+        return GeofencePauseResult(
+            previous.copy(
+                pausedZoneId = null,
+                pendingZoneId = null,
+                pendingZoneFixes = 0,
+                outsideZoneFixes = 0
+            ),
+            shouldPause = false,
+            didResume = true
+        )
+    }
+
     fun update(
         previous: GeofencePauseState,
         zones: List<GeofenceZone>,
@@ -34,14 +54,11 @@ object GeofencePausePolicy {
             Location.distanceBetween(latitude, longitude, zone.lat, zone.lng, result)
             return result[0]
         }
-        var state = previous
-        var resumed = false
+        val reconciled = reconcile(previous, zones)
+        var state = reconciled.state
+        var resumed = reconciled.didResume
         var departedName: String? = null
         val active = previous.pausedZoneId?.let { id -> zones.firstOrNull { it.id == id && it.enabled && it.pauseRecording } }
-        if (previous.pausedZoneId != null && active == null) {
-            state = state.copy(pausedZoneId = null, outsideZoneFixes = 0)
-            resumed = true
-        }
         if (active != null) {
             val margin = maxOf(15f, accuracyMeters ?: 0f)
             if (distance(active) <= active.radiusMeters + margin) {

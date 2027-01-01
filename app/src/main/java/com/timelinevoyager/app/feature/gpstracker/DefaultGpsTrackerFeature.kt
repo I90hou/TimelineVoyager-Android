@@ -170,6 +170,16 @@ class DefaultGpsTrackerFeature(
         }
     }
 
+    override fun notifyGeofencesChanged() {
+        if (!isServiceLive(prefs)) return
+        runCatching {
+            context.startService(
+                Intent(context, LocationTrackingService::class.java)
+                    .setAction(GpsTrackerFeature.ACTION_GEOFENCES_CHANGED)
+            )
+        }.onFailure { AppLog.e("GpsTracker", "通知定位服务同步围栏变化失败", it) }
+    }
+
     override fun refreshStatus() {
         val live = isServiceLive(prefs)
         trackingActive = live

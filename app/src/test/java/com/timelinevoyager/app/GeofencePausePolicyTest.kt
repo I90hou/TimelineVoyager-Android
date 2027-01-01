@@ -45,5 +45,13 @@ class GeofencePausePolicyTest {
         val result = GeofencePausePolicy.update(paused, emptyList(), 35.0, 120.0, 5f)
         assertTrue(result.didResume)
         assertFalse(result.shouldPause)
+
+        val disabled = GeofencePausePolicy.reconcile(paused, listOf(zone.copy(enabled = false)))
+        assertTrue(disabled.didResume)
+        assertFalse(disabled.shouldPause)
+        assertEquals(null, disabled.state.pausedZoneId)
+        val pauseOff = GeofencePausePolicy.reconcile(paused, listOf(zone.copy(pauseRecording = false)))
+        assertTrue(pauseOff.didResume)
+        assertFalse(pauseOff.shouldPause)
     }
 }

@@ -122,6 +122,11 @@ data class SamplingResetResult(
     val snapshot: SamplingSnapshot
 )
 
+data class SamplingGeofenceSyncResult(
+    val resumed: Boolean,
+    val snapshot: SamplingSnapshot
+)
+
 /**
  * 采样运行时状态的唯一所有者：单消费者命令队列按 FIFO 串行处理 Fix/Tick/Configure/查询/恢复/关闭。
  * Fix 在同一个命令处理中完成“纯计算 -> 门控 -> SQLite 写入 -> 成功后提交内存 -> 发布快照”；
@@ -170,6 +175,10 @@ class SamplingSessionActor(
             val resetStats: Boolean,
             val lifecycleGeneration: Long?,
             val onResult: ((SamplingResetResult) -> Unit)?
+        ) : Command
+        data class SyncGeofences(
+            val nowMs: Long,
+            val onResult: ((SamplingGeofenceSyncResult) -> Unit)?
         ) : Command
         data class SyncLifecycle(val lifecycleGeneration: Long) : Command
         data class DrainPendingSuspect(
@@ -257,6 +266,12 @@ class SamplingSessionActor(
             sessionId, nowMs, resetGeofence, resetStats, lifecycleGeneration, onResult
         )
     )
+
+    /** 围栏被删除/禁用/修改后立即核对暂停状态，不依赖下一次定位点。 */
+    fun syncGeofences(
+        nowMs: Long,
+        onResult: ((SamplingGeofenceSyncResult) -> Unit)? = null
+    ): Boolean = enqueue(Command.SyncGeofences(nowMs, onResult))
 
     /** 仅同步生命周期 generation（PAUSE/STOP 等不重置采样状态），按 Actor FIFO 生效。 */
     fun syncLifecycle(lifecycleGeneration: Long): Boolean =
@@ -347,6 +362,7 @@ class SamplingSessionActor(
             true
         }
         is Command.ResetSession -> { handleReset(command); true }
+        is Command.SyncGeofences -> { handleSyncGeofences(command); true }
         is Command.SyncLifecycle -> {
             lifecycleGeneration = command.lifecycleGeneration
             true
@@ -586,6 +602,28 @@ class SamplingSessionActor(
         val snapshot = publishSnapshot(command.nowMs)
         val result = SamplingResetResult(snapshot)
         safeCallback("reset_onResult") { command.onResult?.invoke(result) }
+    }
+
+    private fun handleSyncGeofences(command: Command.SyncGeofences) {
+        val zones = runCatching { geofencesProvider() }.getOrElse { t ->
+            safeError("geofence_read_failed", t)
+            emptyList()
+        }
+        val reconciled = GeofencePausePolicy.reconcile(tracking.geofence, zones)
+        val resumed = reconciled.didResume
+        if (reconciled.state != tracking.geofence) {
+            var nextTracking = tracking.copy(geofence = reconciled.state)
+            if (resumed) nextTracking = nextTracking.copy(sessionId = segmentFactory())
+            tracking = nextTracking
+            val snapshot = publishSnapshot(command.nowMs)
+            safeCallback("sync_geofences_onResult") {
+                command.onResult?.invoke(SamplingGeofenceSyncResult(resumed, snapshot))
+            }
+        } else {
+            safeCallback("sync_geofences_onResult") {
+                command.onResult?.invoke(SamplingGeofenceSyncResult(false, publishedSnapshot))
+            }
+        }
     }
 
     private fun handleDrainPending(command: Command.DrainPendingSuspect) {

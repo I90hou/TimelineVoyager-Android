@@ -17,7 +17,9 @@ import com.timelinevoyager.app.data.TrackPoint
 import com.timelinevoyager.app.domain.GpsFix
 import com.timelinevoyager.app.domain.InitialSamplingTracking
 import com.timelinevoyager.app.domain.SamplingFixResult
+import com.timelinevoyager.app.domain.SamplingGeofenceSyncResult
 import com.timelinevoyager.app.domain.SamplingPointStore
+import com.timelinevoyager.app.domain.SamplingSnapshot
 import com.timelinevoyager.app.domain.SamplingSessionActor
 import com.timelinevoyager.app.ui.TvAppState
 import kotlinx.coroutines.CompletableDeferred
@@ -216,6 +218,72 @@ class Stage6RemainingChecksTest {
         } finally {
             actor.shutdown()
             advanceUntilIdle()
+        }
+    }
+
+    @Test fun deleteGeofenceWhilePausedSyncsWithoutWaitingForNextFix() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val zone = GeofenceZone("fence", "Home", lat0, lng0, 100, true, true, 1L)
+        var zones: List<GeofenceZone> = listOf(zone)
+        val committed = mutableListOf<SamplingSnapshot>()
+        val actor = SamplingSessionActor(
+            initialSessionId = "gps_tracker:initial",
+            pointStore = FakeStore(),
+            geofencesProvider = { zones },
+            segmentFactory = { "gps_tracker:resumed-no-fix" },
+            dispatcher = dispatcher,
+            onSnapshotCommitted = { committed += it }
+        )
+        try {
+            actor.awaitFix(fix(baseMs, lat0, lng0, 3.0))
+            advanceUntilIdle()
+            val entered = actor.awaitFix(fix(baseMs + 5_000L, lat0, lng0, 3.0))
+            advanceUntilIdle()
+            assertTrue("第二次围栏内定位应进入围栏暂停", entered.geofencePaused)
+            val pausedSession = actor.snapshot().tracking.sessionId
+            assertTrue(committed.last().geofencePausedZoneId != null)
+
+            // 删除围栏后不再提交任何定位，只发围栏变化同步命令。
+            zones = emptyList()
+            val deferred = CompletableDeferred<SamplingGeofenceSyncResult>()
+            assertTrue(actor.syncGeofences(baseMs + 6_000L) { deferred.complete(it) })
+            val synced = deferred.await()
+            advanceUntilIdle()
+            assertTrue("删除暂停围栏后应立即恢复", synced.resumed)
+            assertNull("同步快照不得再携带失效暂停围栏", synced.snapshot.geofencePausedZoneId)
+            assertNotEquals("恢复后应切换新段", pausedSession, synced.snapshot.tracking.sessionId)
+            assertNull("持久化快照回调也应收到已清除的暂停状态", committed.last().geofencePausedZoneId)
+        } finally {
+            actor.shutdown()
+            advanceUntilIdle()
+        }
+    }
+
+    @Test fun geofenceChangedActionClearsPersistedPauseWithoutLocationFix() {
+        prefs.edit()
+            .putBoolean(LocationTrackingService.KEY_DESIRED, true)
+            .putBoolean(LocationTrackingService.KEY_USER_STOPPED, false)
+            .putString(LocationTrackingService.KEY_SESSION, "gps_tracker:old")
+            .putString(LocationTrackingService.KEY_PAUSED_ZONE, "fence")
+            .commit()
+        val controller = Robolectric.buildService(LocationTrackingService::class.java).create()
+        val service = controller.get()
+        try {
+            service.onStartCommand(startIntent(LocationTrackingService.ACTION_RESTORE), 0, 1)
+            awaitUntil("RESTORE 进入 RUNNING 且保留原围栏暂停") {
+                prefs.getBoolean(LocationTrackingService.KEY_ACTIVE, false) &&
+                    prefs.getString(LocationTrackingService.KEY_PAUSED_ZONE, null) == "fence"
+            }
+            // 数据库中已无该围栏；发围栏变化指令后，无需任何定位回调即应解除暂停并广播。
+            service.onStartCommand(startIntent(LocationTrackingService.ACTION_GEOFENCES_CHANGED), 0, 2)
+            awaitUntil("围栏变化指令清除持久化暂停并广播未暂停") {
+                val broadcasts = shadowOf(app).broadcastIntents.filter { it.action == LocationTrackingService.ACTION_STATUS }
+                val last = broadcasts.lastOrNull()
+                last != null && !last.getBooleanExtra(LocationTrackingService.EXTRA_GEOFENCE_PAUSED, true)
+            }
+            assertNull(prefs.getString(LocationTrackingService.KEY_PAUSED_ZONE, null))
+        } finally {
+            controller.destroy()
         }
     }
 
