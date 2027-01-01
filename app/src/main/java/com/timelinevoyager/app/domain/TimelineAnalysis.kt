@@ -331,26 +331,90 @@ object TimelineAnalyzer {
         return speedKmh > params.maxPlausibleSpeedKmh
     }
 
-    /** 去除孤立跳点：当前点与前后点都不合理、而前后点彼此合理时，当前点视为异常值。 */
+    /** 去除孤立跳点：剔除被前后正常点夹住的异常跳点或连续跳点段，避免切断停留/制造伪行程。 */
     private fun removeSinglePointOutliers(points: List<TrackPoint>, params: TimelineParams): List<TrackPoint> {
-        if (points.size < 3) return points
+        if (points.size < 2) return points
+        val resolved = resolveSameTimestampConflicts(points, params)
+        if (resolved.size < 3) return resolved
+        val out = ArrayList<TrackPoint>(resolved.size)
+        var i = 0
+        while (i < resolved.size) {
+            if (out.isEmpty()) {
+                out.add(resolved[i])
+                i++
+                continue
+            }
+            val prev = out.last()
+            val cur = resolved[i]
+            if (!isImplausibleJump(prev, cur, params)) {
+                out.add(cur)
+                i++
+                continue
+            }
+            // prev→cur 不合理：向后寻找第一个重新与 prev 合理衔接的点 after。
+            var nextIdx = i + 1
+            while (nextIdx < resolved.size && isImplausibleJump(prev, resolved[nextIdx], params)) {
+                nextIdx++
+            }
+            val runEnd = nextIdx - 1
+            if (nextIdx < resolved.size &&
+                runEnd >= i &&
+                isImplausibleJump(resolved[runEnd], resolved[nextIdx], params)
+            ) {
+                // cur..runEnd 被 prev 与 after 两个正常点夹住，且最后跳点也无法合理回到 after，整体剔除。
+                i = nextIdx
+                continue
+            }
+            // 找不到合理回接点时不猜测删除，保留当前点，避免误删末尾真实位置。
+            out.add(cur)
+            i++
+        }
+        return out
+    }
+
+    /**
+     * 同一时间戳存在多个相距超过停留半径的候选点时，只保留最接近前后正常点的那个；
+     * 相距在半径内则视为同刻漂移/重复采样，全部保留由后续空间聚簇处理。
+     */
+    private fun resolveSameTimestampConflicts(points: List<TrackPoint>, params: TimelineParams): List<TrackPoint> {
+        if (points.size < 2) return points
         val out = ArrayList<TrackPoint>(points.size)
         var i = 0
         while (i < points.size) {
-            if (i > 0 && i < points.size - 1) {
-                val prev = points[i - 1]
-                val cur = points[i]
-                val next = points[i + 1]
-                if (isImplausibleJump(prev, cur, params) &&
-                    isImplausibleJump(cur, next, params) &&
-                    !isImplausibleJump(prev, next, params)
-                ) {
-                    i++
-                    continue
-                }
+            val t = points[i].time
+            var j = i + 1
+            while (j < points.size && points[j].time == t) j++
+            if (j - i == 1) {
+                out.add(points[i])
+                i = j
+                continue
             }
-            out.add(points[i])
-            i++
+            var spread = 0.0
+            for (k in i + 1 until j) {
+                spread = maxOf(
+                    spread,
+                    distanceMeters(points[i].lat, points[i].lng, points[k].lat, points[k].lng)
+                )
+            }
+            if (spread <= params.stayRadiusMeters) {
+                for (k in i until j) out.add(points[k])
+            } else {
+                val prev = out.lastOrNull()
+                val next = if (j < points.size) points[j] else null
+                var best = i
+                var bestScore = Double.POSITIVE_INFINITY
+                for (k in i until j) {
+                    var score = 0.0
+                    if (prev != null) score += distanceMeters(prev.lat, prev.lng, points[k].lat, points[k].lng)
+                    if (next != null) score += distanceMeters(next.lat, next.lng, points[k].lat, points[k].lng)
+                    if (score < bestScore) {
+                        bestScore = score
+                        best = k
+                    }
+                }
+                out.add(points[best])
+            }
+            i = j
         }
         return out
     }

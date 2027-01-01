@@ -175,6 +175,7 @@ fun TvMapView(controller: MapController, modifier: Modifier = Modifier) {
 fun MapScreen(state: TvAppState, onOpenSettings: () -> Unit, onRequestGpsPermission: (Boolean) -> Unit) {
     var showAttribution by remember { mutableStateOf(false) }
     var bottomChromeHeightPx by remember { mutableIntStateOf(0) }
+    var bottomOverlayHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val uriHandler = LocalUriHandler.current
 
@@ -236,6 +237,10 @@ fun MapScreen(state: TvAppState, onOpenSettings: () -> Unit, onRequestGpsPermiss
             )
         }
 
+        LaunchedEffect(bottomOverlayHeightPx, state.sheetExpanded) {
+            state.mapController.setBottomOverlayPx(bottomOverlayHeightPx)
+        }
+
         // 空数据提示
         if (!state.initialLoading && state.allPoints.isEmpty() && state.busyText == null) {
             Surface(
@@ -270,7 +275,10 @@ fun MapScreen(state: TvAppState, onOpenSettings: () -> Unit, onRequestGpsPermiss
             Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .onSizeChanged { if (!state.sheetExpanded) bottomChromeHeightPx = it.height }
+                .onSizeChanged {
+                    bottomOverlayHeightPx = it.height
+                    if (!state.sheetExpanded) bottomChromeHeightPx = it.height
+                }
         ) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),

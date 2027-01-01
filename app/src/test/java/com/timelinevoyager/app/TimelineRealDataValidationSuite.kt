@@ -48,6 +48,14 @@ class TimelineRealDataValidationSuite {
         // 覆盖全部 >=100 点的有轨迹日期，另固定抽查用户最近三天高密度数据
         val denseDays = grouped.filterValues { it.size >= 100 }.keys.sorted()
         val targetDays = (denseDays + listOf("2026-12-26", "2026-12-27", "2026-12-28")).distinct()
+        // 详细抽查日：高密度/多停留/多次出行/定位中断/全照片/近期三天，共 10 天
+        val focusDays = linkedSetOf(
+            "2026-12-26", "2026-12-27", "2026-12-28",
+            "2023-08-14", "2023-08-18", "2023-08-29", "2023-08-31",
+            "2023-09-03", "2023-09-09", "2024-03-23"
+        )
+        val detailTimeFmt = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+        fun fmtTime(t: Long): String = Instant.ofEpochMilli(t).atZone(zone).format(detailTimeFmt)
         var analyzedDays = 0
         var totalStays = 0
         var totalTrips = 0
@@ -80,6 +88,57 @@ class TimelineRealDataValidationSuite {
                     "excluded=$excluded outliers=${r.stats.outlierCount} dropped=${r.stats.droppedShortMovementCount} " +
                     "maxStayMin=$maxStayMin tripKm=${"%.1f".format(tripKm)} ms=$ms"
             )
+            if (day in focusDays) {
+                val timedRaw = dayPoints.filter { it.time != null }.sortedBy { it.time }
+                val largestRawGapMs = timedRaw.zipWithNext().maxOfOrNull { (a, b) -> (b.time ?: 0L) - (a.time ?: 0L) } ?: 0L
+                val first = timedRaw.firstOrNull()
+                val last = timedRaw.lastOrNull()
+                println(
+                    "FOCUS day=$day raw=${dayPoints.size} first=${fmtTime(first?.time ?: 0L)}@${first?.lat},${first?.lng} " +
+                        "last=${fmtTime(last?.time ?: 0L)}@${last?.lat},${last?.lng} " +
+                        "largestRawGapMin=${largestRawGapMs / 60_000L} excludedRatio=${"%.2f".format(excluded.toDouble() / dayPoints.size)}"
+                )
+                r.stays.forEach { s ->
+                    println(
+                        "DETAIL_STAY day=$day id=${s.id} ${fmtTime(s.startTime)}~${fmtTime(s.endTime)} " +
+                            "durMin=${s.durationMs / 60_000L} lat=${"%.6f".format(s.lat)} lng=${"%.6f".format(s.lng)} " +
+                            "points=${s.points.size} goodAcc=${s.quality.goodAccuracyPoints} medianAcc=${s.quality.medianAccuracyMeters} " +
+                            "place=${s.placeNumber} photos=${s.linkedPhotos.size} status=${s.status} conf=${s.confidence}"
+                    )
+                }
+                r.trips.forEach { t ->
+                    val suspicious = t.avgSpeedKmh > 300.0 || t.distanceMeters > 300_000.0
+                    val note = if (suspicious) " SUSPECT_TRIP" else ""
+                    println(
+                        "DETAIL_TRIP day=$day id=${t.id} ${fmtTime(t.startTime)}~${fmtTime(t.endTime)} " +
+                            "durMin=${t.durationMs / 60_000L} km=${"%.2f".format(t.distanceMeters / 1000.0)} " +
+                            "avgKmh=${"%.1f".format(t.avgSpeedKmh)} " +
+                            "start=${"%.6f".format(t.startLat)},${"%.6f".format(t.startLng)} " +
+                            "end=${"%.6f".format(t.endLat)},${"%.6f".format(t.endLng)} " +
+                            "routePts=${t.route.size} status=${t.status} conf=${t.confidence}$note"
+                    )
+                    if (suspicious) {
+                        val a = t.route.first()
+                        val b = t.route.last()
+                        println(
+                            "EVIDENCE_TRIP day=$day id=${t.id} rawStart=${a.time}@${a.lat},${a.lng} " +
+                                "rawEnd=${b.time}@${b.lat},${b.lng}"
+                        )
+                    }
+                }
+                r.gaps.forEach { g ->
+                    val suspicious = g.durationMs > 4 * 3_600_000L
+                    val prev = timedRaw.lastOrNull { (it.time ?: Long.MIN_VALUE) <= g.startTime }
+                    val next = timedRaw.firstOrNull { (it.time ?: Long.MAX_VALUE) >= g.endTime }
+                    println(
+                        "DETAIL_GAP day=$day ${fmtTime(g.startTime)}~${fmtTime(g.endTime)} " +
+                            "durMin=${g.durationMs / 60_000L} " +
+                            "prevRaw=${prev?.time}@${prev?.lat},${prev?.lng} " +
+                            "nextRaw=${next?.time}@${next?.lat},${next?.lng}" +
+                            if (suspicious) " SUSPECT_LONG_GAP" else ""
+                    )
+                }
+            }
             // 不变量检查：事件有序、不重叠、停留达到最短阈值、分析结果可重复
             for (i in 0 until r.events.lastIndex) {
                 assertTrue("事件时间重叠 ${day}: ${r.events[i].id} / ${r.events[i + 1].id}",

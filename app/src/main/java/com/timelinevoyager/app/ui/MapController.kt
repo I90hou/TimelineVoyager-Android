@@ -45,6 +45,8 @@ class MapController(private val context: Context) {
     private var pendingBoundsMinZoom: Double? = null
     private var pendingBoundsMaxZoom: Double? = null
     private var pendingFocus: Triple<Double, Double, Double>? = null
+    /** 底部面板当前覆盖高度（像素），用于取景和定位时避开时间轴等底部内容。 */
+    private var bottomOverlayPx: Int = 0
     var onBearingChanged: ((Float) -> Unit)? = null
     var onCameraSettled: ((Double, GeoBounds?) -> Unit)? = null
     var onUserZoomChanged: ((Double) -> Unit)? = null
@@ -794,6 +796,11 @@ class MapController(private val context: Context) {
         (st.getLayer(LAYER_DOTS) as? CircleLayer)?.setProperties(PropertyFactory.visibility(baseVis))
     }
 
+    /** 由界面在底部面板尺寸变化时更新，地图聚焦/取景时避开被面板遮住的区域。 */
+    fun setBottomOverlayPx(px: Int) {
+        bottomOverlayPx = px.coerceAtLeast(0)
+    }
+
     fun fitPoints(points: List<TrackPoint>) {
         val b = boundsOf(points) ?: return
         fitBounds(b)
@@ -845,7 +852,8 @@ class MapController(private val context: Context) {
         val left = (32 * density).toInt()
         val right = (32 * density).toInt()
         val top = (130 * density).toInt()
-        val bottom = (height * 0.42f).toInt().coerceAtLeast((230 * density).toInt())
+        val baseBottom = (height * 0.42f).toInt().coerceAtLeast((230 * density).toInt())
+        val bottom = maxOf(baseBottom, bottomOverlayPx + (16 * density).toInt())
         val padding = if (left + right < width && top + bottom < height) {
             intArrayOf(left, top, right, bottom)
         } else {
@@ -884,7 +892,8 @@ class MapController(private val context: Context) {
             val left = (32 * density).toInt()
             val right = (32 * density).toInt()
             val top = (130 * density).toInt()
-            val bottom = (height * 0.42f).toInt().coerceAtLeast((230 * density).toInt())
+            val baseBottom = (height * 0.42f).toInt().coerceAtLeast((230 * density).toInt())
+            val bottom = maxOf(baseBottom, bottomOverlayPx + (16 * density).toInt())
             val update = if (left + right < width && top + bottom < height) {
                 CameraUpdateFactory.newLatLngBounds(llb, left, top, right, bottom)
             } else {
@@ -911,7 +920,30 @@ class MapController(private val context: Context) {
     }
 
     private fun focusInternal(lat: Double, lng: Double, zoom: Double) {
-        map?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), zoom), 600)
+        val m = map ?: return
+        val v = mapView
+        val density = context.resources.displayMetrics.density
+        val height = v?.height ?: 2200
+        val baseBottom = (height * 0.42f).toInt()
+        // 仅当底部面板比既有安全区更高（如展开时间轴）时，把目标点放到地图可见区域中心，
+        // 避免停留点或行程被面板遮住；未展开时保持原有居中聚焦行为。
+        val overlayBottom = if (bottomOverlayPx > baseBottom) bottomOverlayPx + (16 * density).toInt() else 0
+        val visibleHeight = if (overlayBottom > 0 && overlayBottom < height) height - overlayBottom else height
+        val desiredY = visibleHeight / 2f
+        val deltaPx = height / 2.0 - desiredY
+        val target = if (deltaPx > 1.0) {
+            // MapLibre 世界像素坐标：y 向南增大；把相机目标向南移动 deltaPx，目标点即上移到可见区中心。
+            val world = 512.0 * Math.pow(2.0, zoom)
+            val latRad = Math.toRadians(lat)
+            val yNorm = 0.5 - Math.log(Math.tan(latRad) + 1.0 / Math.cos(latRad)) / (2.0 * Math.PI)
+            // MapLibre 世界像素以 dp 为基准，屏幕偏移需除以 density 再换算。
+            val newYNorm = yNorm + (deltaPx / density) / world
+            val newLat = Math.toDegrees(Math.atan(Math.sinh(Math.PI * (1.0 - 2.0 * newYNorm))))
+            if (newLat.isFinite()) LatLng(newLat, lng) else LatLng(lat, lng)
+        } else {
+            LatLng(lat, lng)
+        }
+        m.animateCamera(CameraUpdateFactory.newLatLngZoom(target, zoom), 600)
         pendingFocus = null
         cameraInitialized = true
     }
