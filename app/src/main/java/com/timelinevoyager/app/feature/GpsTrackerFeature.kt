@@ -84,6 +84,6 @@ interface GpsTrackerHost {
     val context: Context
     val scope: CoroutineScope
     fun showMessage(text: String, ms: Long = 3200)
-    fun onCurrentLocation(lat: Double, lng: Double, timeMs: Long)
+    fun onCurrentLocation(lat: Double, lng: Double, timeMs: Long, altitude: Double? = null)
     fun onTrackPointSaved()
 }

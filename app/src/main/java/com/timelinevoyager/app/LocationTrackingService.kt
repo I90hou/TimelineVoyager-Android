@@ -35,6 +35,7 @@ import com.timelinevoyager.app.data.TrackPoint
 import com.timelinevoyager.app.diagnostics.AppLog
 import com.timelinevoyager.app.domain.DynamicSamplingController
 import com.timelinevoyager.app.domain.FixOutcome
+import com.timelinevoyager.app.domain.GeofencePauseHistory
 import com.timelinevoyager.app.domain.GpsFix
 import com.timelinevoyager.app.domain.InitialSamplingTracking
 import com.timelinevoyager.app.domain.LifecycleToken
@@ -78,9 +79,11 @@ class LocationTrackingService : Service() {
     private lateinit var singleFixRequests: LocationRequestManager<Location>
     private var listener: LocationListener? = null
     private var heartbeatJob: Job? = null
+    private var lastPersistedPausedZoneId: String? = null
     private var pendingWatchdogRunnable: Runnable? = null
     @Volatile private var currentLat: Double? = null
     @Volatile private var currentLng: Double? = null
+    @Volatile private var currentAltitude: Double? = null
     @Volatile private var currentFixTime = 0L
     @Volatile private var destroyed = false
     @Volatile private var samplingClearedForStop = false
@@ -139,9 +142,11 @@ class LocationTrackingService : Service() {
         locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         database = PointDatabase(applicationContext)
         val prefs = getSharedPreferences(STATUS_PREFS, Context.MODE_PRIVATE)
+        lastPersistedPausedZoneId = prefs.getString(KEY_PAUSED_ZONE, null)
         val settings = SettingsStore(this)
         currentLat = if (prefs.contains(KEY_CURRENT_LAT)) prefs.getString(KEY_CURRENT_LAT, null)?.toDoubleOrNull() else null
         currentLng = if (prefs.contains(KEY_CURRENT_LNG)) prefs.getString(KEY_CURRENT_LNG, null)?.toDoubleOrNull() else null
+        currentAltitude = if (prefs.contains(KEY_CURRENT_ALTITUDE)) prefs.getString(KEY_CURRENT_ALTITUDE, null)?.toDoubleOrNull() else null
         currentFixTime = prefs.getLong(KEY_CURRENT_TIME, 0L)
         val restoredSession = prefs.getString(KEY_SESSION, "").orEmpty()
         val restored: SamplingRuntimeState = restoreSamplingState(prefs, restoredSession)
@@ -217,6 +222,7 @@ class LocationTrackingService : Service() {
                         ) {
                             currentLat = result.fix.lat
                             currentLng = result.fix.lng
+                            currentAltitude = result.fix.altitude?.takeIf { it.isFinite() }
                             currentFixTime = result.fix.timeMs
                         }
                         publishStatus(active = true)
@@ -508,6 +514,8 @@ class LocationTrackingService : Service() {
         samplingClearedForStop = false
         val prefs = getSharedPreferences(STATUS_PREFS, Context.MODE_PRIVATE)
         val edit = prefs.edit()
+        updatePauseHistory(prefs, edit, null)
+        edit
             .putBoolean(KEY_DESIRED, true)
             .putBoolean(KEY_USER_PAUSED, false)
             .putBoolean(KEY_USER_STOPPED, false)
@@ -522,7 +530,7 @@ class LocationTrackingService : Service() {
             edit.putInt(KEY_SAVED_COUNT, 0).putLong(KEY_LAST_FIX, 0L)
         }
         if (clearCurrentLocation) {
-            edit.remove(KEY_CURRENT_LAT).remove(KEY_CURRENT_LNG).remove(KEY_CURRENT_TIME)
+            edit.remove(KEY_CURRENT_LAT).remove(KEY_CURRENT_LNG).remove(KEY_CURRENT_ALTITUDE).remove(KEY_CURRENT_TIME)
         }
         edit.apply()
         val enqueued = sampling.resetSession(
@@ -838,6 +846,7 @@ class LocationTrackingService : Service() {
             .putInt(KEY_SAVED_COUNT, tracking.savedCount)
             .putString(KEY_SESSION, snapshot.lifecycleSessionId)
         val zoneId = tracking.geofencePausedZoneId
+        updatePauseHistory(prefs, edit, zoneId)
         if (zoneId != null) edit.putString(KEY_PAUSED_ZONE, zoneId) else edit.remove(KEY_PAUSED_ZONE)
         if (snapshot.state.lastSavedTimeMs > 0L && snapshot.state.lastSavedLat != null && snapshot.state.lastSavedLng != null) {
             edit.putString(KEY_LAST_SAVED_LAT, snapshot.state.lastSavedLat.toString())
@@ -845,6 +854,30 @@ class LocationTrackingService : Service() {
                 .putLong(KEY_LAST_SAVED_TIME, snapshot.state.lastSavedTimeMs)
         }
         edit.apply()
+    }
+
+    /** 围栏暂停开始/结束时记录时间段，供时间轴把它当作普通停留地点展示。 */
+    private fun updatePauseHistory(
+        prefs: android.content.SharedPreferences,
+        edit: android.content.SharedPreferences.Editor,
+        newZoneId: String?
+    ) {
+        val previousZoneId = lastPersistedPausedZoneId
+        if (newZoneId == previousZoneId) return
+        val now = System.currentTimeMillis()
+        val raw = prefs.getString(KEY_GEOFENCE_PAUSE_PERIODS, null)
+        val updated = when {
+            newZoneId != null -> {
+                val zone = runCatching {
+                    DataOperationLock.withLock { database.geofences().firstOrNull { it.id == newZoneId } }
+                }.getOrNull()
+                if (zone != null) GeofencePauseHistory.open(raw, zone, now) else null
+            }
+            previousZoneId != null -> GeofencePauseHistory.close(raw, now)
+            else -> null
+        }
+        if (updated != null) edit.putString(KEY_GEOFENCE_PAUSE_PERIODS, updated)
+        lastPersistedPausedZoneId = newZoneId
     }
 
     private fun appendJournal(records: List<RejectedFixRecord>) {
@@ -1023,6 +1056,8 @@ class LocationTrackingService : Service() {
             edit.putString(KEY_CURRENT_LAT, currentLat.toString())
                 .putString(KEY_CURRENT_LNG, currentLng.toString())
                 .putLong(KEY_CURRENT_TIME, currentFixTime)
+            if (currentAltitude != null) edit.putString(KEY_CURRENT_ALTITUDE, currentAltitude.toString())
+            else edit.remove(KEY_CURRENT_ALTITUDE)
         }
         edit.apply()
         val strategyLabel = if (includeSampling) snap.activeStrategy.summary else ""
@@ -1035,6 +1070,7 @@ class LocationTrackingService : Service() {
             putExtra(EXTRA_SAVED_COUNT, snap.tracking.savedCount)
             putExtra(EXTRA_CURRENT_LAT, currentLat ?: Double.NaN)
             putExtra(EXTRA_CURRENT_LNG, currentLng ?: Double.NaN)
+            putExtra(EXTRA_CURRENT_ALTITUDE, currentAltitude ?: Double.NaN)
             putExtra(EXTRA_CURRENT_TIME, currentFixTime)
             putExtra(EXTRA_LAST_SAVED_LAT, prefs.getString(KEY_LAST_SAVED_LAT, null)?.toDoubleOrNull() ?: Double.NaN)
             putExtra(EXTRA_LAST_SAVED_LNG, prefs.getString(KEY_LAST_SAVED_LNG, null)?.toDoubleOrNull() ?: Double.NaN)
@@ -1053,6 +1089,7 @@ class LocationTrackingService : Service() {
     private fun clearRuntimeCoordinates() {
         currentLat = null
         currentLng = null
+        currentAltitude = null
         currentFixTime = 0L
         lastCallbackAtMs = 0L
         lastSingleFixAtMs = 0L
@@ -1113,8 +1150,10 @@ class LocationTrackingService : Service() {
         heartbeatJob = null
         if (clearIntent) {
             samplingClearedForStop = true
-            getSharedPreferences(STATUS_PREFS, Context.MODE_PRIVATE).edit()
-                .putBoolean(KEY_DESIRED, false).putBoolean(KEY_USER_PAUSED, false)
+            val prefs = getSharedPreferences(STATUS_PREFS, Context.MODE_PRIVATE)
+            val edit = prefs.edit()
+            updatePauseHistory(prefs, edit, null)
+            edit.putBoolean(KEY_DESIRED, false).putBoolean(KEY_USER_PAUSED, false)
                 .putBoolean(KEY_PROVIDER_UNAVAILABLE, false)
                 .remove(KEY_SESSION).remove(KEY_PAUSED_ZONE).remove(KEY_HIKE_HIGH_ACCURACY)
                 .remove(KEY_SAMPLING_STATE).remove(KEY_STRATEGY_LABEL).remove(KEY_STATIONARY).remove(KEY_QUALITY_DEGRADED)
@@ -1177,6 +1216,7 @@ class LocationTrackingService : Service() {
         const val EXTRA_HIKE_HIGH_ACCURACY = "hike_high_accuracy"
         const val EXTRA_CURRENT_LAT = "current_lat"
         const val EXTRA_CURRENT_LNG = "current_lng"
+        const val EXTRA_CURRENT_ALTITUDE = "current_altitude"
         const val EXTRA_CURRENT_TIME = "current_time"
         const val EXTRA_LAST_SAVED_LAT = "last_saved_lat"
         const val EXTRA_LAST_SAVED_LNG = "last_saved_lng"
@@ -1193,6 +1233,7 @@ class LocationTrackingService : Service() {
         const val KEY_SESSION = "session_segment"
         const val KEY_HEARTBEAT = "service_heartbeat"
         const val KEY_PAUSED_ZONE = "paused_geofence_id"
+        const val KEY_GEOFENCE_PAUSE_PERIODS = "geofence_pause_periods"
         /** 徒步高精度会话开关（仅当前记录会话有效，停止记录时清除）。 */
         const val KEY_HIKE_HIGH_ACCURACY = "hike_high_accuracy_active"
         /** 仅用于兼容旧版本遗留的暂停标记；恢复时自动转为持续记录并清除。 */
@@ -1201,6 +1242,7 @@ class LocationTrackingService : Service() {
         const val KEY_USER_STOPPED = "user_stopped"
         const val KEY_CURRENT_LAT = "current_lat"
         const val KEY_CURRENT_LNG = "current_lng"
+        const val KEY_CURRENT_ALTITUDE = "current_altitude"
         const val KEY_CURRENT_TIME = "current_time"
         const val KEY_LAST_SAVED_LAT = "last_saved_lat"
         const val KEY_LAST_SAVED_LNG = "last_saved_lng"

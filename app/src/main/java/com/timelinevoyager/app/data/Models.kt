@@ -15,6 +15,8 @@ const val KIND_TRACK = "track"
 const val KIND_PHOTO = "photo"
 const val KIND_WAYPOINT = "waypoint"
 const val KIND_UNKNOWN = "unknown"
+/** 仅用于时间轴分析的围栏暂停合成点，不写入数据库。 */
+const val KIND_GEOFENCE_PAUSE = "geofence_pause"
 
 /** 一条位置记录。time 为毫秒时间戳；没有时间戳的记录作为离散点保留。 */
 data class TrackPoint(

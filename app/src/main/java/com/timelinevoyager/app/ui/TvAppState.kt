@@ -35,7 +35,9 @@ import com.timelinevoyager.app.data.StartupSceneCache
 import com.timelinevoyager.app.data.TrackPoint
 import com.timelinevoyager.app.data.WebDavEntry
 import com.timelinevoyager.app.data.WebDavSyncStorage
+import com.timelinevoyager.app.LocationTrackingService
 import com.timelinevoyager.app.data.GeofenceZone
+import com.timelinevoyager.app.domain.GeofencePauseHistory
 import com.timelinevoyager.app.feature.FeatureRegistry
 import com.timelinevoyager.app.feature.GpsTrackerFeature
 import com.timelinevoyager.app.feature.GpsTrackerHost
@@ -60,6 +62,8 @@ import com.timelinevoyager.app.domain.HeatProfile
 import com.timelinevoyager.app.domain.HeatViewport
 import com.timelinevoyager.app.domain.HeatViewportStats
 import com.timelinevoyager.app.domain.LineRule
+import com.timelinevoyager.app.domain.LocationPlace
+import com.timelinevoyager.app.domain.LocationPlaceResolver
 import com.timelinevoyager.app.domain.LineRules
 import com.timelinevoyager.app.domain.PhotoHeatScene
 import com.timelinevoyager.app.domain.PhotoHeatViewportResult
@@ -73,6 +77,7 @@ import com.timelinevoyager.app.domain.TimelineEvent
 import com.timelinevoyager.app.domain.TimelineResult
 import com.timelinevoyager.app.domain.StayEvent
 import com.timelinevoyager.app.domain.TripEvent
+import com.timelinevoyager.app.domain.TripPalette
 import com.timelinevoyager.app.domain.GapEvent
 import com.timelinevoyager.app.domain.StatsSummary
 import com.timelinevoyager.app.domain.TimeDimension
@@ -101,6 +106,17 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.floor
+
+/** 地理围栏三级编辑页的草稿；位置从地图选点回填后才可保存。 */
+data class GeofenceEditorDraft(
+    val zoneId: String? = null,
+    val name: String = "",
+    val lat: Double? = null,
+    val lng: Double? = null,
+    val radiusMeters: Int = 150,
+    val enabled: Boolean = true,
+    val pauseRecording: Boolean = true
+)
 
 /** 页面状态与业务编排：数据加载、统计/连线计算、本地导入导出、回放。 */
 class TvAppState(
@@ -229,8 +245,9 @@ class TvAppState(
         override val context: Context get() = this@TvAppState.context
         override val scope: CoroutineScope get() = this@TvAppState.scope
         override fun showMessage(text: String, ms: Long) { this@TvAppState.showMessage(text, ms) }
-        override fun onCurrentLocation(lat: Double, lng: Double, timeMs: Long) {
+        override fun onCurrentLocation(lat: Double, lng: Double, timeMs: Long, altitude: Double?) {
             gpsCurrentLocation = lat to lng
+            gpsCurrentAltitude = altitude?.takeIf { it.isFinite() }
             gpsCurrentFixTime = timeMs
             gpsCurrentLocationStale = false
             mapController.setCurrentLocation(lat, lng, stale = false)
@@ -238,6 +255,9 @@ class TvAppState(
         override fun onTrackPointSaved() { scheduleGpsTrackReload() }
     })
     var gpsCurrentLocation by mutableStateOf<Pair<Double, Double>?>(null)
+        private set
+    /** 当前定位海拔（米，WGS84）；定位源未提供海拔时为 null。 */
+    var gpsCurrentAltitude by mutableStateOf<Double?>(null)
         private set
     var gpsCurrentFixTime by mutableStateOf(0L)
         private set
@@ -247,15 +267,18 @@ class TvAppState(
     /** 点击定位按钮后的等待状态：按钮显示进度并禁用，避免重复请求。 */
     var locateInProgress by mutableStateOf(false)
         private set
-    var geofenceMode by mutableStateOf(false)
-        private set
     var geofencePickMode by mutableStateOf(false)
         private set
-    var pendingGeofenceCenter by mutableStateOf<Pair<Double, Double>?>(null)
+    var geofenceEditor by mutableStateOf<GeofenceEditorDraft?>(null)
+        private set
+    var geofenceSaving by mutableStateOf(false)
+        private set
+    var settingsPage by mutableStateOf<String?>(null)
+        private set
+    /** 地图选点完成后通知宿主重新打开设置覆盖层，并回到地理围栏三级编辑页。 */
+    var geofenceReturnRequested by mutableStateOf(false)
         private set
     var geofences by mutableStateOf<List<GeofenceZone>>(emptyList())
-        private set
-    var editingGeofence by mutableStateOf<GeofenceZone?>(null)
         private set
 
     @Volatile
@@ -352,12 +375,14 @@ class TvAppState(
         mapController.onUserZoomChanged = { zoom -> onMapUserZoomChanged(zoom) }
         mapController.onAdminSelected = { code -> onAdminMapClick(code) }
         mapController.onMapTapped = {
-            if (sheetExpanded && !geofenceMode) sheetExpanded = false
+            if (sheetExpanded) updateSheetExpanded(false)
         }
         mapController.onGeofenceMapClick = { lat, lng ->
             if (!geofencePickMode) false else {
                 geofencePickMode = false
-                pendingGeofenceCenter = lat to lng
+                val base = geofenceEditor ?: GeofenceEditorDraft(name = "围栏 ${geofences.size + 1}")
+                geofenceEditor = base.copy(lat = lat, lng = lng)
+                geofenceReturnRequested = true
                 true
             }
         }
@@ -446,6 +471,10 @@ class TvAppState(
 
     /** 设置页关闭时，仅当速度区间发生变化才重算轨迹颜色，避免每次关闭设置都重建场景。 */
     fun onSettingsClosed() {
+        settingsPage = null
+        geofenceEditor = null
+        geofencePickMode = false
+        geofenceReturnRequested = false
         val zonesJson = com.timelinevoyager.app.domain.SamplingZones.toJson(
             com.timelinevoyager.app.domain.SamplingZones.fromStored(settings.gpsZonesJson)
         )
@@ -521,7 +550,23 @@ class TvAppState(
                     async(Dispatchers.Default) { index.summarize(filtered) }
                 } else null
                 val timelineDeferred = if (selection is TimeSelection.Day) {
-                    async(Dispatchers.Default) { TimelineAnalyzer.analyze(filtered, zone = zone) }
+                    async(Dispatchers.Default) {
+                        // 围栏暂停期间没有保存定位点，但它是“停在围栏里”的地点，不是定位中断。
+                        val dayStart = selection.date.atStartOfDay(zone).toInstant().toEpochMilli()
+                        val dayEnd = selection.date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+                        val buffer = TimelineAnalyzer.DAY_CONTEXT_BUFFER_MS
+                        val windowStart = dayStart - buffer
+                        val windowEnd = dayEnd + buffer
+                        val rawPause = runCatching {
+                            context.getSharedPreferences(LocationTrackingService.STATUS_PREFS, Context.MODE_PRIVATE)
+                                .getString(LocationTrackingService.KEY_GEOFENCE_PAUSE_PERIODS, null)
+                        }.getOrNull()
+                        val synthetic = GeofencePauseHistory.syntheticPoints(
+                            GeofencePauseHistory.decode(rawPause), windowStart, windowEnd
+                        )
+                        val analysisInput = if (synthetic.isEmpty()) snapshot else snapshot + synthetic
+                        TimelineAnalyzer.analyzeDay(analysisInput, dayStart, dayEnd, zone = zone)
+                    }
                 } else null
                 SceneResult(
                     filtered,
@@ -568,6 +613,9 @@ class TvAppState(
         lastRenderedZonesJson = com.timelinevoyager.app.domain.SamplingZones.toJson(currentZones)
         mapController.setTracksJson(computed.tracksJson)
         mapController.setDotsJson(computed.dotsJson)
+        mapController.setTimelineTrips(
+            if (selection is TimeSelection.Day) GeoJsonBuilder.timelineTripsJson(computed.timeline?.trips.orEmpty()) else null
+        )
         mapController.setHeatJson(GeoJsonBuilder.EMPTY)
         AppLog.i("SceneTiming", "computeMs=${tComputed - tScene} applyMs=${System.currentTimeMillis() - tComputed}")
         if (selection is TimeSelection.All && computed.visible.isNotEmpty()) {
@@ -715,10 +763,11 @@ class TvAppState(
             completed = true
             finishLocateUi()
             gpsCurrentLocation = location.latitude to location.longitude
+            gpsCurrentAltitude = location.altitude.takeIf { location.hasAltitude() && it.isFinite() }
             gpsCurrentFixTime = location.time
             gpsCurrentLocationStale = false
             mapController.setCurrentLocation(location.latitude, location.longitude, stale = false)
-            mapController.focus(location.latitude, location.longitude, STARTUP_DISTRICT_ZOOM)
+            mapController.focus(location.latitude, location.longitude, LOCATE_FOCUS_ZOOM)
             showMessage("已定位", 2400)
         }
         fun fail(text: String) {
@@ -764,6 +813,27 @@ class TvAppState(
         }
     }
 
+    private suspend fun locationAdminIndex(): ExplorationIndex? {
+        adminIndex?.let { return it }
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching { ExplorationIndex.load(context) }.getOrNull()
+        }
+        if (loaded != null) adminIndex = loaded
+        return loaded
+    }
+
+    /** 仅使用离线行政区索引解析国家/省/地级/县级；首次调用时加载索引。 */
+    suspend fun resolveOfflineLocationPlace(lat: Double, lng: Double): LocationPlace {
+        val idx = locationAdminIndex()
+        return withContext(Dispatchers.IO) { LocationPlaceResolver.resolveOffline(idx, lat, lng) }
+    }
+
+    /** 解析当前定位点对应的五级地点；系统地理编码不可用时保留离线行政区结果。 */
+    suspend fun resolveLocationPlace(lat: Double, lng: Double): LocationPlace {
+        val idx = locationAdminIndex()
+        return withContext(Dispatchers.IO) { LocationPlaceResolver.resolve(context, idx, lat, lng) }
+    }
+
     /** 每次打开或回到前台时重新取景：通过相机动画缩放到区级缩放并居中当前位置。 */
     fun reframeOnAppOpen() {
         if (!hasGpsPermission()) return
@@ -779,12 +849,12 @@ class TvAppState(
         var legacyListener: LocationListener? = null
         var lastAppliedLat: Double? = null
         var lastAppliedLng: Double? = null
-        fun applyFix(lat: Double, lng: Double, timeMs: Long) {
+        fun applyFix(lat: Double, lng: Double, timeMs: Long, altitude: Double?) {
             val moved = lastAppliedLat == null || lastAppliedLng == null ||
                 foregroundDistanceMeters(lastAppliedLat!!, lastAppliedLng!!, lat, lng) >= 100.0
             lastAppliedLat = lat
             lastAppliedLng = lng
-            applyForegroundReframeFix(lat, lng, timeMs, reframe = moved)
+            applyForegroundReframeFix(lat, lng, timeMs, altitude = altitude, reframe = moved)
         }
         fun finish(location: Location?) {
             if (completed || requestId != foregroundReframeRequestId) return
@@ -794,17 +864,30 @@ class TvAppState(
                 location.latitude.isFinite() && location.longitude.isFinite() &&
                 location.latitude in -90.0..90.0 && location.longitude in -180.0..180.0
             if (valid) {
-                applyFix(location!!.latitude, location.longitude, location.time)
+                applyFix(
+                    location!!.latitude,
+                    location.longitude,
+                    location.time,
+                    location.altitude.takeIf { location.hasAltitude() && it.isFinite() }
+                )
                 return
             }
-            val fallback = gpsCurrentLocation ?: runCatching {
+            val lastKnown = runCatching {
                 manager.allProviders.mapNotNull { manager.getLastKnownLocation(it) }
                     .filter { it.latitude.isFinite() && it.longitude.isFinite() }
                     .maxByOrNull { it.time }
-                    ?.let { it.latitude to it.longitude }
             }.getOrNull()
+            val fallback = gpsCurrentLocation?.let {
+                Triple(it.first, it.second, gpsCurrentAltitude)
+            } ?: lastKnown?.let {
+                Triple(
+                    it.latitude,
+                    it.longitude,
+                    it.altitude.takeIf { alt -> it.hasAltitude() && alt.isFinite() }
+                )
+            }
             if (fallback != null) {
-                applyFix(fallback.first, fallback.second, 0L)
+                applyFix(fallback.first, fallback.second, 0L, fallback.third)
             }
         }
         // 开屏先用较新的缓存定位立即启动相机动画，避免等待一次实时定位期间停留在全国视图。
@@ -817,7 +900,12 @@ class TvAppState(
                 .maxByOrNull { it.time }
         }.getOrNull()
         if (cached != null && System.currentTimeMillis() - cached.time in 0..300_000L) {
-            applyFix(cached.latitude, cached.longitude, cached.time)
+            applyFix(
+                cached.latitude,
+                cached.longitude,
+                cached.time,
+                cached.altitude.takeIf { cached.hasAltitude() && it.isFinite() }
+            )
         }
         locationHandler.postDelayed({ finish(null) }, 8_000L)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -840,13 +928,23 @@ class TvAppState(
         }
     }
 
-    private fun applyForegroundReframeFix(lat: Double, lng: Double, timeMs: Long, reframe: Boolean = true) {
+    private fun applyForegroundReframeFix(
+        lat: Double,
+        lng: Double,
+        timeMs: Long,
+        altitude: Double? = null,
+        reframe: Boolean = true
+    ) {
         if (timeMs > 0L) {
             gpsCurrentLocation = lat to lng
+            gpsCurrentAltitude = altitude?.takeIf { it.isFinite() }
             gpsCurrentFixTime = timeMs
             gpsCurrentLocationStale = false
         } else {
-            if (gpsCurrentLocation == null) gpsCurrentLocation = lat to lng
+            if (gpsCurrentLocation == null) {
+                gpsCurrentLocation = lat to lng
+                gpsCurrentAltitude = altitude?.takeIf { it.isFinite() }
+            }
             gpsCurrentLocationStale = true
         }
         mapController.setCurrentLocation(lat, lng, stale = timeMs <= 0L)
@@ -900,73 +998,141 @@ class TvAppState(
         }
     }
 
-    fun openGeofenceManager() {
-        // 地理围栏是叠加在普通地图上的管理面板：进入时自动退出热力/蜂窝图层与行政探索覆盖层
+    /** 统一切换底部面板展开状态；收起时取消地图上选中的时间轴行程/停留高亮。 */
+    fun updateSheetExpanded(expanded: Boolean) {
+        if (sheetExpanded != expanded) sheetExpanded = expanded
+        if (!expanded) selectTimelineEvent(null)
+    }
+
+    fun openSettingsPage(page: String?) {
+        settingsPage = page
+    }
+
+    fun startNewGeofenceDraft() {
+        geofenceEditor = GeofenceEditorDraft(
+            name = "围栏 ${geofences.size + 1}",
+            radiusMeters = 150,
+            enabled = true,
+            pauseRecording = true
+        )
+        settingsPage = "geofence_edit"
+    }
+
+    fun startEditGeofence(zone: GeofenceZone) {
+        geofenceEditor = GeofenceEditorDraft(
+            zoneId = zone.id,
+            name = zone.name,
+            lat = zone.lat,
+            lng = zone.lng,
+            radiusMeters = zone.radiusMeters,
+            enabled = zone.enabled,
+            pauseRecording = zone.pauseRecording
+        )
+        settingsPage = "geofence_edit"
+    }
+
+    fun updateGeofenceDraft(transform: (GeofenceEditorDraft) -> GeofenceEditorDraft) {
+        geofenceEditor = geofenceEditor?.let(transform)
+    }
+
+    fun closeGeofenceEditor() {
+        geofenceEditor = null
+        geofencePickMode = false
+    }
+
+    /** 从三级编辑页进入地图选点；已有中心则直接定位过去，新建则从当前定位或当前地图中心开始。 */
+    fun requestGeofenceMapPick() {
+        val draft = geofenceEditor ?: return
         if (heatMode != HeatMode.OFF) deactivateHeat()
         if (adminOn) cancelAdminForHeat()
-        geofenceMode = true
-        geofencePickMode = false
-        sheetExpanded = true
-        showMessage("已切换到普通图层；可在面板中添加或管理围栏")
-    }
-
-    fun closeGeofenceMode() {
-        geofenceMode = false
-        geofencePickMode = false
-        pendingGeofenceCenter = null
-        editingGeofence = null
-        sheetExpanded = false
-    }
-
-    fun beginGeofencePick() {
-        geofenceMode = true
+        updateSheetExpanded(false)
         geofencePickMode = true
-        sheetExpanded = false
-        showMessage("轻点地图，选择围栏中心")
+        val target = when {
+            draft.lat != null && draft.lng != null -> draft.lat!! to draft.lng!!
+            gpsCurrentLocation != null -> gpsCurrentLocation!!
+            else -> mapController.currentCenter()
+        }
+        target?.let { (lat, lng) -> mapController.focus(lat, lng, 15.0) }
+        showMessage("轻点地图选择围栏中心", 2500)
     }
 
-    fun cancelGeofencePick() { geofencePickMode = false; pendingGeofenceCenter = null; editingGeofence = null }
-
-    fun beginGeofenceEdit(zone: GeofenceZone) {
-        editingGeofence = zone
-        geofenceMode = true
-        geofencePickMode = true
-        sheetExpanded = false
-        showMessage("轻点地图，调整围栏中心")
+    fun cancelGeofencePick() {
+        geofencePickMode = false
     }
 
-    fun saveGeofence(name: String, radiusMeters: Int) {
-        val center = pendingGeofenceCenter ?: return
-        val cleanName = name.trim().ifBlank { "围栏 ${geofences.size + 1}" }.take(40)
-        val prior = editingGeofence
-        val zone = if (prior != null) prior.copy(name = cleanName, lat = center.first, lng = center.second,
-            radiusMeters = radiusMeters.coerceIn(30, 2000)) else GeofenceZone(
-            UUID.randomUUID().toString(), cleanName, center.first, center.second, radiusMeters.coerceIn(30, 2000))
-        pendingGeofenceCenter = null
-        editingGeofence = null
+    fun consumeGeofenceReturnRequest() {
+        geofenceReturnRequested = false
+    }
+
+    fun saveGeofenceDraft() {
+        val draft = geofenceEditor ?: return
+        if (geofenceSaving) return
+        val lat = draft.lat ?: return
+        val lng = draft.lng ?: return
+        val cleanName = draft.name.trim().ifBlank { "围栏 ${geofences.size + 1}" }.take(40)
+        val radius = draft.radiusMeters.coerceIn(30, 2000)
+        val prior = draft.zoneId?.let { id -> geofences.firstOrNull { it.id == id } }
+        val zone = if (prior != null) {
+            prior.copy(
+                name = cleanName,
+                lat = lat,
+                lng = lng,
+                radiusMeters = radius,
+                enabled = draft.enabled,
+                pauseRecording = draft.pauseRecording
+            )
+        } else {
+            GeofenceZone(
+                id = UUID.randomUUID().toString(),
+                name = cleanName,
+                lat = lat,
+                lng = lng,
+                radiusMeters = radius,
+                enabled = draft.enabled,
+                pauseRecording = draft.pauseRecording
+            )
+        }
+        geofenceSaving = true
         scope.launch {
-            withContext(Dispatchers.IO) { DataOperationLock.withLock { repo.db.upsertGeofence(zone) } }
-            refreshGeofences()
-            gpsTracker?.notifyGeofencesChanged()
-            mapController.focus(zone.lat, zone.lng, 13.0)
-            showMessage(if (prior == null) "已添加围栏：${zone.name}" else "已更新围栏：${zone.name}")
+            try {
+                withContext(Dispatchers.IO) { DataOperationLock.withLock { repo.db.upsertGeofence(zone) } }
+                refreshGeofences()
+                gpsTracker?.notifyGeofencesChanged()
+                if (geofenceEditor == draft) geofenceEditor = null
+                if (settingsPage == "geofence_edit") settingsPage = "geofence"
+                mapController.focus(zone.lat, zone.lng, 13.0)
+                showMessage(if (prior == null) "已添加围栏：${zone.name}" else "已更新围栏：${zone.name}")
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                AppLog.e("Geofence", "保存围栏失败", t)
+                showMessage("保存围栏失败：${t.message ?: "未知错误"}", 3500)
+            } finally {
+                geofenceSaving = false
+            }
         }
     }
 
-    fun setGeofenceEnabled(zone: GeofenceZone, enabled: Boolean) {
+    fun deleteGeofenceDraft() {
+        val draft = geofenceEditor ?: return
+        val id = draft.zoneId ?: return
+        if (geofenceSaving) return
+        geofenceSaving = true
         scope.launch {
-            withContext(Dispatchers.IO) { DataOperationLock.withLock { repo.db.upsertGeofence(zone.copy(enabled = enabled)) } }
-            refreshGeofences()
-            gpsTracker?.notifyGeofencesChanged()
-        }
-    }
-
-    fun deleteGeofence(zone: GeofenceZone) {
-        scope.launch {
-            withContext(Dispatchers.IO) { DataOperationLock.withLock { repo.db.deleteGeofence(zone.id) } }
-            refreshGeofences()
-            gpsTracker?.notifyGeofencesChanged()
-            showMessage("已删除围栏：${zone.name}")
+            try {
+                val prior = geofences.firstOrNull { it.id == id }
+                withContext(Dispatchers.IO) { DataOperationLock.withLock { repo.db.deleteGeofence(id) } }
+                refreshGeofences()
+                gpsTracker?.notifyGeofencesChanged()
+                if (geofenceEditor == draft) geofenceEditor = null
+                if (settingsPage == "geofence_edit") settingsPage = "geofence"
+                showMessage("已删除围栏：${prior?.name ?: draft.name.ifBlank { "未命名围栏" }}")
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                AppLog.e("Geofence", "删除围栏失败", t)
+                showMessage("删除围栏失败：${t.message ?: "未知错误"}", 3500)
+            } finally {
+                geofenceSaving = false
+            }
         }
     }
 
@@ -2408,7 +2574,9 @@ class TvAppState(
                 mapController.focus(event.lat, event.lng, 15.0)
             }
             is TripEvent -> {
-                mapController.setTimelineHighlight(GeoJsonBuilder.timelineTripJson(event.route))
+                mapController.setTimelineHighlight(
+                    GeoJsonBuilder.timelineTripJson(event.route, TripPalette.hexFor(event.tripNumber), event.gaps)
+                )
                 mapController.fitPoints(event.route)
             }
             is GapEvent -> {
@@ -2438,6 +2606,7 @@ class TvAppState(
         private const val RUN_GAP_MS = 60L
         private const val FOLLOW_COOLDOWN_MS = 950L
         private const val LOCATE_FRESH_CACHE_MS = 120_000L
+        private const val LOCATE_FOCUS_ZOOM = 15.0
         private const val LOCATE_SLOW_HINT_MS = 8_000L
         private const val LOCATE_REQUEST_TIMEOUT_MS = 30_000L
         private val dtFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US)

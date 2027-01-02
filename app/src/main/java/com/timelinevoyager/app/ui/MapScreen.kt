@@ -4,6 +4,7 @@
 package com.timelinevoyager.app.ui
 
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -20,6 +21,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -116,14 +118,13 @@ import com.timelinevoyager.app.R
 import com.timelinevoyager.app.domain.AdminSelection
 import com.timelinevoyager.app.domain.ExplorationConfig
 import com.timelinevoyager.app.domain.HeatMode
+import com.timelinevoyager.app.domain.LocationPlace
 import com.timelinevoyager.app.domain.TimeDimension
 import com.timelinevoyager.app.domain.TimeSelection
 import com.timelinevoyager.app.domain.TimelineEvent
-import com.timelinevoyager.app.domain.TimelineStatus
 import com.timelinevoyager.app.domain.StayEvent
 import com.timelinevoyager.app.domain.TripEvent
-import com.timelinevoyager.app.domain.GapEvent
-import com.timelinevoyager.app.domain.TimelineConfidence
+import com.timelinevoyager.app.domain.TripPalette
 import com.timelinevoyager.app.feature.GpsTrackerFeature
 import org.maplibre.android.maps.MapView
 import java.text.NumberFormat
@@ -172,8 +173,14 @@ fun TvMapView(controller: MapController, modifier: Modifier = Modifier) {
 /* ============================== Map Screen ============================== */
 
 @Composable
-fun MapScreen(state: TvAppState, onOpenSettings: () -> Unit, onRequestGpsPermission: (Boolean) -> Unit) {
+fun MapScreen(
+    state: TvAppState,
+    onOpenSettings: () -> Unit,
+    onRequestGpsPermission: (Boolean) -> Unit,
+    onCancelGeofencePick: () -> Unit = {}
+) {
     var showAttribution by remember { mutableStateOf(false) }
+    var showLocationInfo by remember { mutableStateOf(false) }
     var bottomChromeHeightPx by remember { mutableIntStateOf(0) }
     var bottomOverlayHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
@@ -182,30 +189,63 @@ fun MapScreen(state: TvAppState, onOpenSettings: () -> Unit, onRequestGpsPermiss
     Box(Modifier.fillMaxSize().background(TvColors.bg)) {
         TvMapView(state.mapController, Modifier.fillMaxSize())
 
-        // 顶部：LOGO + 罗盘 + 设置齿轮
-        Row(
+        // 顶部：LOGO + 海拔胶囊；右侧图层、罗盘、设置齿轮
+        Column(
             Modifier
                 .align(Alignment.TopStart)
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(start = 14.dp, end = 12.dp, top = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(start = 14.dp, end = 12.dp, top = 10.dp)
         ) {
-            TopLogo()
-            Spacer(Modifier.weight(1f))
-            LayerButton(state)
-            Spacer(Modifier.width(8.dp))
-            CompassButton(bearing = state.mapBearing) { state.resetOrientation() }
-            Spacer(Modifier.width(8.dp))
-            TvPressSurface(
-                onClick = onOpenSettings,
-                shape = CircleShape,
-                color = TvColors.surface.copy(alpha = 0.88f),
-                borderColor = TvColors.outline,
-                modifier = Modifier.size(42.dp)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TopLogo()
+                Spacer(Modifier.weight(1f))
+                LayerButton(state)
+                Spacer(Modifier.width(8.dp))
+                CompassButton(bearing = state.mapBearing) { state.resetOrientation() }
+                Spacer(Modifier.width(8.dp))
+                TvPressSurface(
+                    onClick = onOpenSettings,
+                    shape = CircleShape,
+                    color = TvColors.surface.copy(alpha = 0.88f),
+                    borderColor = TvColors.outline,
+                    modifier = Modifier.size(42.dp)
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Settings, contentDescription = localized("设置"), tint = TvColors.text, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            AltitudeChip(
+                altitudeMeters = state.gpsCurrentAltitude,
+                onClick = { showLocationInfo = true }
+            )
+        }
+
+        // 地图选点提示：从围栏三级编辑页进入，轻点地图后返回三级编辑页。
+        AnimatedVisibility(
+            visible = state.geofencePickMode,
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(120)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 68.dp, start = 16.dp, end = 16.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = TvColors.surface.copy(alpha = 0.96f),
+                border = BorderStroke(1.dp, TvColors.accent),
+                shadowElevation = 6.dp
             ) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.Settings, contentDescription = localized("设置"), tint = TvColors.text, modifier = Modifier.size(20.dp))
+                Row(
+                    Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("轻点地图选择围栏中心", color = TvColors.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(onClick = onCancelGeofencePick) { Text("取消", color = TvColors.accent) }
                 }
             }
         }
@@ -310,6 +350,10 @@ fun MapScreen(state: TvAppState, onOpenSettings: () -> Unit, onRequestGpsPermiss
         }
 
         state.busyText?.let { TvBusyOverlay(it) }
+
+        if (showLocationInfo) {
+            LocationInfoOverlay(state = state, onDismiss = { showLocationInfo = false })
+        }
     }
 
     if (showAttribution) {
@@ -319,15 +363,6 @@ fun MapScreen(state: TvAppState, onOpenSettings: () -> Unit, onRequestGpsPermiss
         )
     }
 
-    if (state.gpsTracker != null) state.pendingGeofenceCenter?.let { center ->
-        GeofenceCreationDialog(
-            center = center,
-            defaultName = state.editingGeofence?.name ?: "围栏 ${state.geofences.size + 1}",
-            defaultRadius = state.editingGeofence?.radiusMeters ?: 150,
-            onDismiss = state::cancelGeofencePick,
-            onSave = { name, radius -> state.saveGeofence(name, radius) }
-        )
-    }
 }
 
 @Composable
@@ -522,6 +557,185 @@ private fun TopLogo() {
             )
         }
     }
+}
+
+@Composable
+private fun AltitudeChip(altitudeMeters: Double?, onClick: () -> Unit) {
+    val altitudeText = if (altitudeMeters != null && altitudeMeters.isFinite()) {
+        String.format(Locale.US, "%.0f m", altitudeMeters)
+    } else {
+        "--"
+    }
+    val altitudeDescription = "${localized("海拔")} $altitudeText，${localized("经纬度与地点")}"
+    TvPressSurface(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        color = TvColors.surface.copy(alpha = 0.88f),
+        borderColor = TvColors.outline,
+        modifier = Modifier.semantics {
+            contentDescription = altitudeDescription
+        }
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AltitudeGlyph(TvColors.accent, Modifier.size(14.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "${localized("海拔")} $altitudeText",
+                color = TvColors.text,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
+
+@Composable
+private fun AltitudeGlyph(tint: Color, modifier: Modifier = Modifier.size(14.dp)) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(w * 0.06f, h * 0.86f)
+            lineTo(w * 0.38f, h * 0.28f)
+            lineTo(w * 0.58f, h * 0.60f)
+            lineTo(w * 0.72f, h * 0.42f)
+            lineTo(w * 0.94f, h * 0.86f)
+            close()
+        }
+        drawPath(path, tint)
+    }
+}
+
+/**
+ * 海拔胶囊点击后的地点信息浮层：位于顶部海拔胶囊下方并留出间距，三行展示经纬度、海拔与地点链。
+ * 地点链不显示层级标题，用中间圆点分隔；缺失的层级直接省略。
+ * 全屏透明遮罩拦截点击，点击弹窗外任意位置或返回键关闭。
+ */
+@Composable
+private fun LocationInfoOverlay(state: TvAppState, onDismiss: () -> Unit) {
+    BackHandler(onBack = onDismiss)
+    val fix = state.gpsCurrentLocation
+    var place by remember(fix) { mutableStateOf<LocationPlace?>(null) }
+    var loading by remember(fix) { mutableStateOf(fix != null) }
+    LaunchedEffect(fix) {
+        if (fix == null) {
+            place = null
+            loading = false
+            return@LaunchedEffect
+        }
+        loading = true
+        // 先快速给出离线行政区结果，再等待系统地理编码补齐乡级（可能受网络影响）。
+        val offline = runCatching { state.resolveOfflineLocationPlace(fix.first, fix.second) }.getOrNull()
+        if (offline != null) {
+            place = offline
+            loading = false
+        }
+        val full = runCatching { state.resolveLocationPlace(fix.first, fix.second) }.getOrNull()
+        if (full != null) place = full
+        loading = false
+    }
+
+    val lngText = fix?.let { String.format(Locale.US, "%.6f°", it.second) }
+    val latText = fix?.let { String.format(Locale.US, "%.6f°", it.first) }
+    val altitude = state.gpsCurrentAltitude
+    val altitudeText = if (altitude != null && altitude.isFinite()) {
+        String.format(Locale.US, "%.0f m", altitude)
+    } else {
+        "--"
+    }
+    val placeParts = place?.let { p ->
+        val raw = listOf(p.country, p.province, p.prefecture, p.county, p.township)
+            .mapNotNull { it?.trim()?.takeIf(String::isNotEmpty) }
+        raw.filterIndexed { index, value -> index == 0 || value != raw[index - 1] }
+    }.orEmpty()
+    val placeText = when {
+        placeParts.isNotEmpty() -> placeParts.joinToString(" · ")
+        loading -> "…"
+        else -> ""
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = TvColors.surface.copy(alpha = 0.97f),
+            border = BorderStroke(1.dp, TvColors.outline),
+            shadowElevation = 18.dp,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 112.dp, start = 14.dp, end = 12.dp)
+                .fillMaxWidth()
+                .pointerInput(Unit) { detectTapGestures { } }
+        ) {
+            Column(
+                Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                if (fix != null && lngText != null && latText != null) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        LocationInfoLabel("经度")
+                        Spacer(Modifier.width(4.dp))
+                        LocationInfoValue(lngText)
+                        Text(" · ", color = TvColors.text3, fontSize = 12.5.sp, lineHeight = 16.sp)
+                        LocationInfoLabel("纬度")
+                        Spacer(Modifier.width(4.dp))
+                        LocationInfoValue(latText)
+                    }
+                } else {
+                    Text(localized("尚未定位"), color = TvColors.text2, fontSize = 12.5.sp)
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    LocationInfoLabel("海拔")
+                    Spacer(Modifier.width(4.dp))
+                    LocationInfoValue(altitudeText)
+                }
+                if (placeText.isNotEmpty()) {
+                    Text(
+                        placeText,
+                        color = if (placeParts.isEmpty()) TvColors.text2 else TvColors.text,
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp,
+                        fontWeight = if (placeParts.isEmpty()) FontWeight.Normal else FontWeight.Medium
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocationInfoLabel(text: String) {
+    Text(
+        localized(text),
+        color = TvColors.text2,
+        fontSize = 11.sp,
+        lineHeight = 14.sp,
+        maxLines = 1
+    )
+}
+
+@Composable
+private fun LocationInfoValue(text: String) {
+    Text(
+        text,
+        color = TvColors.text,
+        fontSize = 12.5.sp,
+        lineHeight = 16.sp,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+    )
 }
 
 @Composable
@@ -844,7 +1058,7 @@ private fun BottomSheetPanel(state: TvAppState) {
                 if (available.y > 0f && statsScroll.value == 0) {
                     acc += available.y
                     if (acc > 42f) {
-                        state.sheetExpanded = false
+                        state.updateSheetExpanded(false)
                         acc = 0f
                     }
                     return Offset(0f, available.y)
@@ -887,9 +1101,9 @@ private fun BottomSheetPanel(state: TvAppState) {
                                     // 行政区划卡片优先通过下滑收起，再下一次下滑才收起统计面板
                                     state.clearAdminSelection()
                                 } else if (state.sheetExpanded) {
-                                    if (drag.floatValue > 28f) state.sheetExpanded = false
+                                    if (drag.floatValue > 28f) state.updateSheetExpanded(false)
                                 } else {
-                                    if (drag.floatValue < -24f) state.sheetExpanded = true
+                                    if (drag.floatValue < -24f) state.updateSheetExpanded(true)
                                 }
                                 drag.floatValue = 0f
                             },
@@ -899,7 +1113,7 @@ private fun BottomSheetPanel(state: TvAppState) {
             ) {
                 // 把手
                 Box(
-                    Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp).clickable { state.sheetExpanded = !state.sheetExpanded },
+                    Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp).clickable { state.updateSheetExpanded(!state.sheetExpanded) },
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
@@ -935,7 +1149,7 @@ private fun BottomSheetPanel(state: TvAppState) {
 
                 GlanceRow(state)
 
-                ControlGrid(state, arrowRotation, onMoreClick = { state.sheetExpanded = !state.sheetExpanded })
+                ControlGrid(state, arrowRotation, onMoreClick = { state.updateSheetExpanded(!state.sheetExpanded) })
 
                 Spacer(Modifier.height(8.dp))
             }
@@ -958,38 +1172,7 @@ private fun BottomSheetPanel(state: TvAppState) {
                         .padding(top = 4.dp, bottom = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (state.gpsTracker != null && state.geofenceMode) GeofencePanel(state) else StatsContent(state)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun GeofencePanel(state: TvAppState) {
-    val unitSystem = LocalUnitSystem.current
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("地理围栏", color = TvColors.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            Text("进入启用围栏后暂停保存 GPS 点", color = TvColors.text2, fontSize = 11.5.sp)
-        }
-        TextButton(onClick = state::closeGeofenceMode) { Text("完成", color = TvColors.accent) }
-        Button(onClick = state::beginGeofencePick, shape = RoundedCornerShape(14.dp)) { Text("添加围栏") }
-    }
-    if (state.geofencePickMode) Text("轻点地图设置围栏中心", color = TvColors.accent, fontSize = 12.sp)
-    if (state.geofences.isEmpty()) {
-        Text("还没有围栏。添加后可在地图上查看范围并单独启用或关闭。", color = TvColors.text3, fontSize = 12.sp, lineHeight = 17.sp)
-    } else {
-        state.geofences.forEach { zone ->
-            Surface(shape = RoundedCornerShape(16.dp), color = TvColors.surface2, border = androidx.compose.foundation.BorderStroke(1.dp, TvColors.outline)) {
-                Row(Modifier.fillMaxWidth().padding(start = 13.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).clickable { state.beginGeofenceEdit(zone) }) {
-                        Text(zone.name, color = TvColors.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Text("半径 ${formatLength(zone.radiusMeters.toDouble(), unitSystem)} ${lengthUnitLabel(unitSystem)} · ${if (zone.pauseRecording) "区内暂停记录" else "仅显示"}", color = TvColors.text2, fontSize = 11.sp)
-                        Text("点此调整中心 · " + String.format(Locale.US, "%.5f, %.5f", zone.lat, zone.lng), color = TvColors.text3, fontSize = 10.5.sp)
-                    }
-                    TextButton(onClick = { state.deleteGeofence(zone) }) { Text("删除", color = TvColors.text3) }
-                    Switch(checked = zone.enabled, onCheckedChange = { state.setGeofenceEnabled(zone, it) })
+                    StatsContent(state)
                 }
             }
         }
@@ -1031,35 +1214,6 @@ private fun PhotoHeatStatsBar(state: TvAppState) {
             }
         }
     }
-}
-
-@Composable
-private fun GeofenceCreationDialog(
-    center: Pair<Double, Double>, defaultName: String, defaultRadius: Int,
-    onDismiss: () -> Unit, onSave: (String, Int) -> Unit
-) {
-    var name by remember(center) { mutableStateOf(defaultName) }
-    val unitSystem = LocalUnitSystem.current
-    var radius by remember(center) { mutableFloatStateOf(defaultRadius.toFloat()) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = TvColors.surface2,
-        titleContentColor = TvColors.text,
-        textContentColor = TvColors.text2,
-        shape = RoundedCornerShape(24.dp),
-        title = { Text("新建地图围栏", fontSize = 18.sp, fontWeight = FontWeight.SemiBold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it.take(40) }, label = { Text("名称") }, singleLine = true)
-                Text("半径 ${formatLength(radius.toDouble(), unitSystem)} ${lengthUnitLabel(unitSystem)}", color = TvColors.accent, fontSize = 13.sp)
-                Slider(value = radius, onValueChange = { radius = it }, valueRange = 30f..1000f, steps = 96)
-                Text(String.format(Locale.US, "中心 %.5f, %.5f", center.first, center.second), color = TvColors.text3, fontSize = 11.sp)
-                Text("启用后，进入此范围并经连续定位确认时会暂停保存 GPS 点。", color = TvColors.text2, fontSize = 12.sp)
-            }
-        },
-        confirmButton = { TextButton(onClick = { onSave(name, radius.toInt()) }) { Text("保存", color = TvColors.accent) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = TvColors.text2) } }
-    )
 }
 
 @Composable
@@ -1588,7 +1742,8 @@ private fun TimelineCard(state: TvAppState) {
     val speedUnit = speedUnitLabel(unitSystem)
     val s = state.stats
     StatCard(title = "时间轴") {
-        if (result == null || result.events.isEmpty()) {
+        val events = result?.events.orEmpty().filter { it is StayEvent || it is TripEvent }
+        if (result == null || events.isEmpty()) {
             Text("当日暂无可分析的活动记录", color = TvColors.text2, fontSize = 13.sp)
         } else {
             val trips = result.trips
@@ -1598,7 +1753,6 @@ private fun TimelineCard(state: TvAppState) {
                     buildString {
                         append("${result.stays.size} 个停留 · ${trips.size} 段行程")
                         if (trips.isNotEmpty()) append(" · ${formatDistance(totalTripKm, unitSystem)} $distUnit")
-                        if (result.gaps.isNotEmpty()) append(" · ${result.gaps.size} 段中断")
                     },
                     color = TvColors.text2,
                     fontSize = 11.5.sp,
@@ -1613,7 +1767,7 @@ private fun TimelineCard(state: TvAppState) {
                     )
                 }
             }
-            result.events.forEachIndexed { index, event ->
+            events.forEachIndexed { index, event ->
                 if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(TvColors.outline))
                 TimelineEventRow(
                     event = event,
@@ -1621,7 +1775,7 @@ private fun TimelineCard(state: TvAppState) {
                     distUnit = distUnit,
                     speedUnit = speedUnit,
                     unitSystem = unitSystem,
-                    onClick = { if (event !is GapEvent) state.selectTimelineEvent(if (state.selectedTimelineEventId == event.id) null else event) }
+                    onClick = { state.selectTimelineEvent(if (state.selectedTimelineEventId == event.id) null else event) }
                 )
             }
             // 不参与时间轴分析的离散点/无时间点，在卡片底部用一行小字交代，不再占用独立“数据概览”
@@ -1633,8 +1787,6 @@ private fun TimelineCard(state: TvAppState) {
                 Spacer(Modifier.height(6.dp))
                 Text("另含 ${extras.joinToString(" · ")}", color = TvColors.text3, fontSize = 11.sp)
             }
-            Spacer(Modifier.height(4.dp))
-            Text("点击停留定位地点，点击行程高亮对应路线", color = TvColors.text3, fontSize = 11.sp)
         }
     }
 }
@@ -1648,14 +1800,13 @@ private fun TimelineEventRow(
     unitSystem: String,
     onClick: () -> Unit
 ) {
-    val clickable = event !is GapEvent
     val bg = if (selected) TvColors.accentDim else Color.Transparent
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .background(bg)
-            .clickable(enabled = clickable, onClick = onClick)
+            .clickable(onClick = onClick)
             .padding(horizontal = 4.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1670,14 +1821,10 @@ private fun TimelineEventRow(
                     }
                 }
                 is TripEvent -> {
-                    val colors = listOf(TvColors.accent, TvColors.accent2, TvColors.success, TvColors.warn, Color(0xFFCE93D8), Color(0xFFFF8A80))
-                    Box(Modifier.size(9.dp).clip(CircleShape).background(colors[(event.tripNumber - 1).mod(colors.size)]))
+                    val color = Color(android.graphics.Color.parseColor(TripPalette.hexFor(event.tripNumber)))
+                    Box(Modifier.size(9.dp).clip(CircleShape).background(color))
                 }
-                is GapEvent -> {
-                    Box(Modifier.size(24.dp).clip(CircleShape).border(1.5.dp, TvColors.warn, CircleShape), contentAlignment = Alignment.Center) {
-                        Text("?", color = TvColors.warn, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
+                else -> Unit
             }
         }
         Spacer(Modifier.width(8.dp))
@@ -1687,7 +1834,7 @@ private fun TimelineEventRow(
                     when (event) {
                         is StayEvent -> "地点 ${event.placeNumber}"
                         is TripEvent -> "行程 ${event.tripNumber}"
-                        is GapEvent -> "定位中断"
+                        else -> ""
                     },
                     color = TvColors.text,
                     fontSize = 13.5.sp,
@@ -1706,26 +1853,17 @@ private fun TimelineEventRow(
                     is StayEvent -> buildString {
                         append(formatTimelineDuration(event.durationMs))
                         if (event.linkedPhotos.isNotEmpty()) append(" · ${event.linkedPhotos.size} 张照片")
-                        if (event.confidence == TimelineConfidence.LOW) append(" · 定位质量低")
                     }
                     is TripEvent -> buildString {
                         append("${formatDistance(event.distanceMeters / 1000.0, unitSystem)} $distUnit")
                         append(" · ${formatTimelineDuration(event.durationMs)}")
-                        append(" · 均速 ${formatSpeed(event.avgSpeedKmh, unitSystem)} $speedUnit")
+                        append(" · 记录路段均速 ${formatSpeed(event.avgSpeedKmh, unitSystem)} $speedUnit")
                     }
-                    is GapEvent -> "${formatTimelineDuration(event.durationMs)} · 无法确定此段停留或行程"
+                    else -> ""
                 },
-                color = if (event is GapEvent) TvColors.warn else TvColors.text2,
+                color = TvColors.text2,
                 fontSize = 11.5.sp
             )
-            if (event is TripEvent && event.status != TimelineStatus.CONFIRMED) {
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    if (event.status == TimelineStatus.INCOMPLETE) "边界不完整" else "无法确认为完整行程",
-                    color = TvColors.warn,
-                    fontSize = 10.5.sp
-                )
-            }
         }
     }
 }

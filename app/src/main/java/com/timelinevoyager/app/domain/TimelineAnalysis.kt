@@ -3,7 +3,9 @@
 // Native Android port based on TimelineVoyager (MIT); see LICENSE and licenses/.
 package com.timelinevoyager.app.domain
 
+import com.timelinevoyager.app.data.KIND_GEOFENCE_PAUSE
 import com.timelinevoyager.app.data.KIND_PHOTO
+import com.timelinevoyager.app.data.KIND_TRACK
 import com.timelinevoyager.app.data.KIND_WAYPOINT
 import com.timelinevoyager.app.data.TrackPoint
 import java.time.ZoneId
@@ -24,10 +26,21 @@ data class TimelineParams(
     val maxAccuracyMeters: Double = 100.0,
     val maxGapMs: Long = 15 * 60_000L,
     val minTripExtentMeters: Double = 100.0,
-    val maxPlausibleSpeedKmh: Double = 1000.0,
+    /** 异常跳变上限：需要容纳民航巡航及高空强顺风。 */
+    val maxPlausibleSpeedKmh: Double = 1200.0,
     val stayMaxAverageSpeedKmh: Double = 2.0,
     val edgeTrimSpeedKmh: Double = 2.0,
-    val placeMergeRadiusMeters: Double = 100.0
+    val placeMergeRadiusMeters: Double = 100.0,
+    /** 跨缺口续接行程：缺口上限、缺口两端直线速度合理区间（覆盖徒步慢移到民航巡航）。 */
+    val maxBridgeGapMs: Long = 60 * 60_000L,
+    val bridgeMinSpeedKmh: Double = 2.0,
+    val bridgeMaxSpeedKmh: Double = 1200.0,
+    /** 弱信号停留判定：已知定位精度的中位数超过该值且周边有明显高速移动时，不把低速簇判为地点。 */
+    val stayMaxMedianAccuracyMeters: Double = 50.0,
+    val weakSignalContextWindowMs: Long = 120_000L,
+    val weakSignalContextMinSpeedKmh: Double = 15.0,
+    /** 簇内 Doppler 速度中位数不超过该值（m/s）时，视为有静止速度证据，保留停留。 */
+    val weakSignalStationaryVelocityMps: Double = 1.0
 ) {
     companion object {
         val DEFAULT = TimelineParams()
@@ -72,7 +85,24 @@ data class StayEvent(
     override val confidence: TimelineConfidence = TimelineConfidence.MEDIUM
 ) : TimelineEvent
 
-/** 行程事件：包含起点、终点、起止时间、路线原始点、里程与整体平均速度。 */
+/** 行程中被定位缺口桥接的一段直线；仅用于渲染灰色缺口，不向原始数据写入合成点。 */
+data class TripGap(
+    val fromTime: Long,
+    val toTime: Long,
+    val fromLat: Double,
+    val fromLng: Double,
+    val toLat: Double,
+    val toLng: Double
+) {
+    val durationMs: Long get() = (toTime - fromTime).coerceAtLeast(0L)
+}
+
+/**
+ * 行程事件：包含起点、终点、起止时间、路线原始点、里程与记录路段均速。
+ * [distanceMeters] 只统计有原始点记录的连续路段，不包含缺口两端直线弦长；
+ * [estimatedGapDistanceMeters] 是缺口两端直线距离之和，仅为估算，不参与正式里程与统计；
+ * [avgSpeedKmh] 使用已记录里程除以各连续记录路段内部有效时间跨度之和（不含缺口时间）。
+ */
 data class TripEvent(
     override val id: String,
     val tripNumber: Int,
@@ -87,7 +117,9 @@ data class TripEvent(
     val route: List<TrackPoint>,
     val quality: TimelinePointQuality,
     override val status: TimelineStatus,
-    override val confidence: TimelineConfidence
+    override val confidence: TimelineConfidence,
+    val gaps: List<TripGap> = emptyList(),
+    val estimatedGapDistanceMeters: Double = 0.0
 ) : TimelineEvent
 
 /** 无法确定的区间：定位中断，不伪装成停留。 */
@@ -113,7 +145,9 @@ data class TimelineAnalysisStats(
     val stayCount: Int = 0,
     val tripCount: Int = 0,
     val gapCount: Int = 0,
-    val uncertainDurationMs: Long = 0L
+    val uncertainDurationMs: Long = 0L,
+    val bridgedGapCount: Int = 0,
+    val demotedWeakSignalStayCount: Int = 0
 )
 
 data class TimelineResult(
@@ -135,6 +169,9 @@ data class TimelineResult(
  * 只读输入，不写数据库、不修改原始点；相同输入与参数总是得到相同结果。
  */
 object TimelineAnalyzer {
+
+    /** 日视图分析窗口在自然日前后各扩展 4 小时，保证跨午夜停留/行程能连续识别后再裁剪。 */
+    const val DAY_CONTEXT_BUFFER_MS = 4 * 60 * 60_000L
 
     private const val MIN_EDGE_FOR_TRIM_METERS = 10.0
     private const val MIN_TIME_STEP_MS = 1L
@@ -187,21 +224,36 @@ object TimelineAnalyzer {
         val rawGaps = ArrayList<RawGap>()
 
         for ((segIndex, segment) in segments.withIndex()) {
-            val stays = detectStays(segment, params)
+            val stays = detectStays(segment, params).filter { candidate ->
+                if (!isWeakSignalStay(candidate.points, params)) {
+                    true
+                } else {
+                    val startT = candidate.points.first().time ?: 0L
+                    val endT = candidate.points.last().time ?: 0L
+                    val keep = hasStationaryVelocityEvidence(candidate.points, params) ||
+                        !hasMovingContext(cleaned, startT, endT, params)
+                    if (!keep) stats.demotedWeakSignalStayCount++
+                    keep
+                }
+            }
             for (s in stays) {
                 rawStays.add(RawStay(segIndex, s.points, s.lat, s.lng))
             }
-            val runs = movingRuns(segment, stays, params) { stats.droppedShortMovement++ }
+            val runs = movingRuns(segment, stays)
             for (run in runs) {
                 val boundedBefore = run.fromIndex > 0 && stays.any { it.endIndex == run.fromIndex - 1 }
                 val boundedAfter = run.toIndex < segment.lastIndex && stays.any { it.startIndex == run.toIndex + 1 }
-                val points = segment.subList(run.fromIndex, run.toIndex + 1)
-                val status = when {
-                    boundedBefore && boundedAfter -> TimelineStatus.CONFIRMED
-                    boundedBefore || boundedAfter -> TimelineStatus.INCOMPLETE
-                    else -> TimelineStatus.UNCERTAIN
-                }
-                rawTrips.add(RawTrip(segIndex, points, status))
+                val points = segment.subList(run.fromIndex, run.toIndex + 1).toList()
+                rawTrips.add(
+                    RawTrip(
+                        segmentIndex = segIndex,
+                        points = points,
+                        boundedBefore = boundedBefore,
+                        boundedAfter = boundedAfter,
+                        touchesStart = run.fromIndex == 0,
+                        touchesEnd = run.toIndex == segment.lastIndex
+                    )
+                )
             }
             if (segIndex > 0) {
                 val prevEnd = segments[segIndex - 1].last()
@@ -213,6 +265,19 @@ object TimelineAnalyzer {
                 }
             }
         }
+
+        val bridgedCandidates = mergeBridgedTrips(rawTrips, params)
+        val finalTrips = ArrayList<RawTrip>(bridgedCandidates.size)
+        for (candidate in bridgedCandidates) {
+            val valid = candidate.points.size >= 2 &&
+                extentMeters(candidate.points) >= params.minTripExtentMeters
+            if (valid) finalTrips.add(candidate)
+            else stats.droppedShortMovement += candidate.sourceRuns
+        }
+        val bridgedGaps = finalTrips.flatMap { it.gaps }
+        stats.bridgedGapCount = bridgedGaps.size
+        val bridgedGapKeys = bridgedGaps.map { it.fromTime to it.toTime }.toSet()
+        val unbridgedGaps = rawGaps.filterNot { (it.start to it.end) in bridgedGapKeys }
 
         // 地点编号：按开始时间排序，100 米内复用首次出现的地点编号（与停留事件分开编号）。
         val sortedStays = rawStays.sortedBy { it.points.first().time ?: 0L }
@@ -259,7 +324,7 @@ object TimelineAnalyzer {
             )
         }
 
-        val sortedTrips = rawTrips.sortedBy { it.points.first().time ?: 0L }
+        val sortedTrips = finalTrips.sortedBy { it.points.first().time ?: 0L }
         val tripEvents = ArrayList<TripEvent>()
         for ((index, trip) in sortedTrips.withIndex()) {
             val pts = trip.points
@@ -267,9 +332,9 @@ object TimelineAnalyzer {
             val end = pts.last()
             val startMs = start.time ?: 0L
             val endMs = end.time ?: 0L
-            val dist = routeDistanceMeters(pts)
-            val hours = (endMs - startMs).toDouble() / 3_600_000.0
-            val avgKmh = if (hours > 0.0) dist / 1000.0 / hours else 0.0
+            val metrics = tripRouteMetrics(pts, trip.gaps)
+            val dist = metrics.recordedDistanceMeters
+            val avgKmh = metrics.avgSpeedKmh
             val quality = qualityOf(pts, params)
             val confidence = when {
                 trip.status == TimelineStatus.CONFIRMED && pts.size >= 3 && quality.goodAccuracyPoints > 0 -> TimelineConfidence.HIGH
@@ -291,12 +356,14 @@ object TimelineAnalyzer {
                     route = pts.toList(),
                     quality = quality,
                     status = trip.status,
-                    confidence = confidence
+                    confidence = confidence,
+                    gaps = trip.gaps,
+                    estimatedGapDistanceMeters = metrics.estimatedGapDistanceMeters
                 )
             )
         }
 
-        val gapEvents = rawGaps.map { gap ->
+        val gapEvents = unbridgedGaps.map { gap ->
             GapEvent(
                 id = "gap-${gap.start}-${gap.end}",
                 startTime = gap.start,
@@ -317,6 +384,270 @@ object TimelineAnalyzer {
         stats.uncertainMs = gapEvents.sumOf { it.durationMs }
 
         return TimelineResult(events.toList(), stats.build(), params, zone)
+    }
+
+    /**
+     * 日视图入口：取自然日前后缓冲窗口做连续分析，再裁剪到 [dayStart, dayEnd)。
+     * UI 仍按自然日展示，不把跨午夜事件生硬切断成两个独立事件。
+     */
+    fun analyzeDay(
+        rawPoints: List<TrackPoint>,
+        dayStart: Long,
+        dayEnd: Long,
+        params: TimelineParams = TimelineParams.DEFAULT,
+        zone: ZoneId = ZoneId.systemDefault(),
+        bufferMs: Long = DAY_CONTEXT_BUFFER_MS
+    ): TimelineResult {
+        if (dayEnd <= dayStart) {
+            return TimelineResult(emptyList(), TimelineAnalysisStats(), params, zone)
+        }
+        val windowStart = dayStart - bufferMs
+        val windowEnd = dayEnd + bufferMs
+        val windowPoints = rawPoints.filter { p ->
+            val t = p.time
+            t != null && t in windowStart..windowEnd
+        }
+        return clipToRange(analyze(windowPoints, params, zone), dayStart, dayEnd, params, zone)
+    }
+
+    /**
+     * 将连续分析结果裁剪到 [rangeStart, rangeEnd)。
+     * 停留/行程只保留与当天重叠的部分；行程路线在自然日边界插值，但不会跨已知缺口伪造点；
+     * 地点与行程按当天重新编号，事件 id 也按当天重新生成。
+     */
+    fun clipToRange(
+        result: TimelineResult,
+        rangeStart: Long,
+        rangeEnd: Long,
+        params: TimelineParams = result.params,
+        zone: ZoneId = result.zone
+    ): TimelineResult {
+        if (rangeEnd <= rangeStart) {
+            return TimelineResult(
+                emptyList(),
+                result.stats.copy(stayCount = 0, tripCount = 0, gapCount = 0, uncertainDurationMs = 0L, bridgedGapCount = 0),
+                params,
+                zone
+            )
+        }
+
+        val preparedStays = ArrayList<ClippedStay>()
+        for (stay in result.stays) {
+            if (stay.startTime >= rangeEnd || stay.endTime <= rangeStart) continue
+            val start = maxOf(stay.startTime, rangeStart)
+            val end = minOf(stay.endTime, rangeEnd)
+            if (end <= start) continue
+            val pts = stay.points.filter { p -> val t = p.time; t != null && t in rangeStart..rangeEnd }
+            val photos = stay.linkedPhotos.filter { p -> val t = p.time; t != null && t in rangeStart..rangeEnd }
+            preparedStays.add(ClippedStay(stay, start, end, pts, photos, qualityOf(pts, params)))
+        }
+        preparedStays.sortBy { it.start }
+
+        val anchors = ArrayList<Pair<Double, Double>>()
+        val stayEvents = ArrayList<StayEvent>(preparedStays.size)
+        for (item in preparedStays) {
+            var placeNumber = -1
+            for (i in anchors.indices) {
+                if (distanceMeters(anchors[i].first, anchors[i].second, item.base.lat, item.base.lng) <= params.placeMergeRadiusMeters) {
+                    placeNumber = i + 1
+                    break
+                }
+            }
+            if (placeNumber < 0) {
+                anchors.add(item.base.lat to item.base.lng)
+                placeNumber = anchors.size
+            }
+            val confidence = when {
+                item.points.size >= 3 && item.quality.goodAccuracyPoints * 2 >= item.points.size -> TimelineConfidence.HIGH
+                item.quality.unknownAccuracyPoints == item.points.size -> TimelineConfidence.LOW
+                else -> TimelineConfidence.MEDIUM
+            }
+            stayEvents.add(
+                StayEvent(
+                    id = "stay-${item.start}-$placeNumber",
+                    placeNumber = placeNumber,
+                    lat = item.base.lat,
+                    lng = item.base.lng,
+                    startTime = item.start,
+                    endTime = item.end,
+                    points = item.points,
+                    linkedPhotos = item.linkedPhotos,
+                    quality = item.quality,
+                    status = item.base.status,
+                    confidence = confidence
+                )
+            )
+        }
+
+        val preparedTrips = ArrayList<ClippedTrip>()
+        for (trip in result.trips) {
+            if (trip.startTime >= rangeEnd || trip.endTime <= rangeStart) continue
+            val clipped = clipRouteToRange(trip.route, trip.gaps, rangeStart, rangeEnd)
+            val route = clipped.first
+            if (route.size < 2) continue
+            val start = route.first().time ?: continue
+            val end = route.last().time ?: continue
+            if (end <= start) continue
+            val metrics = tripRouteMetrics(route, clipped.second)
+            preparedTrips.add(
+                ClippedTrip(
+                    trip, route, clipped.second, start, end,
+                    metrics.recordedDistanceMeters,
+                    metrics.estimatedGapDistanceMeters,
+                    metrics.avgSpeedKmh,
+                    qualityOf(route, params)
+                )
+            )
+        }
+        preparedTrips.sortBy { it.start }
+
+        val tripEvents = ArrayList<TripEvent>(preparedTrips.size)
+        for ((index, item) in preparedTrips.withIndex()) {
+            val tripNumber = index + 1
+            val confidence = when {
+                item.base.status == TimelineStatus.CONFIRMED && item.route.size >= 3 && item.quality.goodAccuracyPoints > 0 -> TimelineConfidence.HIGH
+                item.base.status == TimelineStatus.CONFIRMED || item.route.size >= 3 -> TimelineConfidence.MEDIUM
+                else -> TimelineConfidence.LOW
+            }
+            tripEvents.add(
+                TripEvent(
+                    id = "trip-${item.start}-$tripNumber",
+                    tripNumber = tripNumber,
+                    startLat = item.route.first().lat,
+                    startLng = item.route.first().lng,
+                    endLat = item.route.last().lat,
+                    endLng = item.route.last().lng,
+                    startTime = item.start,
+                    endTime = item.end,
+                    distanceMeters = item.distance,
+                    avgSpeedKmh = item.avgSpeed,
+                    route = item.route,
+                    quality = item.quality,
+                    status = item.base.status,
+                    confidence = confidence,
+                    gaps = item.gaps,
+                    estimatedGapDistanceMeters = item.estimatedGapDistance
+                )
+            )
+        }
+
+        val gapEvents = ArrayList<GapEvent>()
+        for (gap in result.gaps) {
+            if (gap.startTime >= rangeEnd || gap.endTime <= rangeStart) continue
+            val start = maxOf(gap.startTime, rangeStart)
+            val end = minOf(gap.endTime, rangeEnd)
+            if (end <= start) continue
+            gapEvents.add(
+                GapEvent(
+                    id = "gap-$start-$end",
+                    startTime = start,
+                    endTime = end,
+                    reason = gap.reason,
+                    status = gap.status,
+                    confidence = gap.confidence
+                )
+            )
+        }
+
+        val events = ArrayList<TimelineEvent>(stayEvents.size + tripEvents.size + gapEvents.size)
+        events.addAll(stayEvents)
+        events.addAll(tripEvents)
+        events.addAll(gapEvents)
+        events.sortWith(compareBy<TimelineEvent> { it.startTime }.thenBy { it.endTime }.thenBy { it.id })
+        val stats = result.stats.copy(
+            stayCount = stayEvents.size,
+            tripCount = tripEvents.size,
+            gapCount = gapEvents.size,
+            uncertainDurationMs = gapEvents.sumOf { it.durationMs },
+            bridgedGapCount = tripEvents.sumOf { it.gaps.size }
+        )
+        return TimelineResult(events, stats, params, zone)
+    }
+
+    private fun clipRouteToRange(
+        route: List<TrackPoint>,
+        gaps: List<TripGap>,
+        rangeStart: Long,
+        rangeEnd: Long
+    ): Pair<List<TrackPoint>, List<TripGap>> {
+        if (route.size < 2) return emptyList<TrackPoint>() to emptyList()
+        val gapPairs = gaps.map { it.fromTime to it.toTime }.toSet()
+        val points = ArrayList<TrackPoint>()
+        for (p in route) {
+            val t = p.time ?: continue
+            if (t in rangeStart..rangeEnd) points.add(p)
+        }
+        val firstT = route.first().time
+        if (firstT != null && firstT < rangeStart) {
+            val bIdx = route.indexOfFirst { (it.time ?: Long.MIN_VALUE) >= rangeStart }
+            if (bIdx > 0) {
+                val a = route[bIdx - 1]
+                val b = route[bIdx]
+                if ((a.time to b.time) !in gapPairs) {
+                    val ip = interpolatePoint(a, b, rangeStart)
+                    if (ip != null && (points.isEmpty() || points.first().time != rangeStart)) {
+                        points.add(0, ip)
+                    }
+                }
+            }
+        }
+        val lastT = route.last().time
+        if (lastT != null && lastT > rangeEnd) {
+            var aIdx = -1
+            var bIdx = -1
+            for (i in route.indices) {
+                val t = route[i].time ?: continue
+                if (t <= rangeEnd) {
+                    aIdx = i
+                } else {
+                    bIdx = i
+                    break
+                }
+            }
+            if (aIdx >= 0 && bIdx > aIdx) {
+                val a = route[aIdx]
+                val b = route[bIdx]
+                if ((a.time to b.time) !in gapPairs) {
+                    val ip = interpolatePoint(a, b, rangeEnd)
+                    if (ip != null && (points.isEmpty() || points.last().time != rangeEnd)) {
+                        points.add(ip)
+                    }
+                }
+            }
+        }
+        if (points.isEmpty()) return emptyList<TrackPoint>() to emptyList()
+        val clippedGaps = gaps.filter { g ->
+            g.fromTime >= rangeStart && g.toTime <= rangeEnd &&
+                points.any { it.time == g.fromTime && it.lat == g.fromLat && it.lng == g.fromLng } &&
+                points.any { it.time == g.toTime && it.lat == g.toLat && it.lng == g.toLng }
+        }
+        return points to clippedGaps
+    }
+
+    private fun interpolatePoint(a: TrackPoint, b: TrackPoint, t: Long): TrackPoint? {
+        val ta = a.time ?: return null
+        val tb = b.time ?: return null
+        val dt = tb - ta
+        if (dt <= 0L || t < ta || t > tb) return null
+        val f = (t - ta).toDouble() / dt.toDouble()
+        val lat = a.lat + (b.lat - a.lat) * f
+        val lng = a.lng + (b.lng - a.lng) * f
+        val alt = if (a.altitude != null && b.altitude != null) {
+            a.altitude + (b.altitude - a.altitude) * f
+        } else {
+            a.altitude ?: b.altitude
+        }
+        val acc = listOfNotNull(a.accuracy, b.accuracy).minOrNull()
+        return TrackPoint(
+            lat = lat,
+            lng = lng,
+            time = t,
+            accuracy = acc,
+            altitude = alt,
+            velocity = null,
+            kind = KIND_TRACK,
+            segment = a.segment ?: b.segment
+        )
     }
 
     // ---------------- 数据质量 ----------------
@@ -433,7 +764,11 @@ object TimelineAnalyzer {
             val cur = points[i]
             val dt = (cur.time ?: 0L) - (prev.time ?: 0L)
             val jump = isImplausibleJump(prev, cur, params)
-            if (jump || dt >= params.maxGapMs) {
+            // 围栏暂停期间没有保存定位点；同一次暂停的起止合成点属于同一个停留地点，不能按时间空档切开。
+            val samePausePeriod = prev.kind == KIND_GEOFENCE_PAUSE &&
+                cur.kind == KIND_GEOFENCE_PAUSE &&
+                prev.segment != null && prev.segment == cur.segment
+            if ((jump || dt >= params.maxGapMs) && !samePausePeriod) {
                 if (dt > 0) onBreak()
                 segments.add(current)
                 current = ArrayList()
@@ -469,10 +804,43 @@ object TimelineAnalyzer {
     private data class RawTrip(
         val segmentIndex: Int,
         val points: List<TrackPoint>,
+        val boundedBefore: Boolean,
+        val boundedAfter: Boolean,
+        val touchesStart: Boolean,
+        val touchesEnd: Boolean,
+        val sourceRuns: Int = 1,
+        val gaps: List<TripGap> = emptyList()
+    ) {
         val status: TimelineStatus
-    )
+            get() = when {
+                boundedBefore && boundedAfter -> TimelineStatus.CONFIRMED
+                boundedBefore || boundedAfter -> TimelineStatus.INCOMPLETE
+                else -> TimelineStatus.UNCERTAIN
+            }
+    }
 
     private data class RawGap(val start: Long, val end: Long)
+
+    private data class ClippedStay(
+        val base: StayEvent,
+        val start: Long,
+        val end: Long,
+        val points: List<TrackPoint>,
+        val linkedPhotos: List<TrackPoint>,
+        val quality: TimelinePointQuality
+    )
+
+    private data class ClippedTrip(
+        val base: TripEvent,
+        val route: List<TrackPoint>,
+        val gaps: List<TripGap>,
+        val start: Long,
+        val end: Long,
+        val distance: Double,
+        val estimatedGapDistance: Double,
+        val avgSpeed: Double,
+        val quality: TimelinePointQuality
+    )
 
     private data class MovingRun(val fromIndex: Int, val toIndex: Int)
 
@@ -594,41 +962,260 @@ object TimelineAnalyzer {
 
     private fun movingRuns(
         points: List<TrackPoint>,
-        stays: List<StayCandidate>,
-        params: TimelineParams,
-        onDropped: () -> Unit
+        stays: List<StayCandidate>
     ): List<MovingRun> {
         val runs = ArrayList<MovingRun>()
         var next = 0
         for (stay in stays) {
-            if (next <= stay.startIndex - 1) addRun(points, next, stay.startIndex - 1, params, runs, onDropped)
+            if (next <= stay.startIndex - 1) runs.add(MovingRun(next, stay.startIndex - 1))
             next = stay.endIndex + 1
         }
-        if (next <= points.lastIndex) addRun(points, next, points.lastIndex, params, runs, onDropped)
+        if (next <= points.lastIndex) runs.add(MovingRun(next, points.lastIndex))
         return runs
     }
 
-    private fun addRun(
-        points: List<TrackPoint>,
-        from: Int,
-        to: Int,
-        params: TimelineParams,
-        out: MutableList<MovingRun>,
-        onDropped: () -> Unit
-    ) {
-        if (to - from + 1 < 2) {
-            if (from <= to) onDropped()
-            return
+    /**
+     * 弱信号停留过滤：已知精度点的中位数或多半数差于阈值时，若该低速簇前后都有明显移动，
+     * 它更可能是隧道/信号差环境中的低速蠕行，不判定为停留地点。精度未知时保持旧逻辑。
+     */
+    private fun isWeakSignalStay(points: List<TrackPoint>, params: TimelineParams): Boolean {
+        val known = ArrayList<Double>(points.size)
+        for (p in points) {
+            val a = p.accuracy
+            if (a != null && a.isFinite() && a > 0.0) known.add(a)
         }
-        val sub = points.subList(from, to + 1)
-        if (extentMeters(sub) < params.minTripExtentMeters) {
-            onDropped()
-            return
+        if (known.isEmpty()) return false
+        known.sort()
+        val n = known.size
+        val median = if (n % 2 == 1) known[n / 2] else (known[n / 2 - 1] + known[n / 2]) / 2.0
+        if (median > params.stayMaxMedianAccuracyMeters) return true
+        val poor = known.count { it > params.stayMaxMedianAccuracyMeters }
+        return poor * 2 > n
+    }
+
+    /** 簇内已有足够多 Doppler 速度且中位数接近静止时，不因位置噪声降级真实休息。 */
+    private fun hasStationaryVelocityEvidence(points: List<TrackPoint>, params: TimelineParams): Boolean {
+        if (points.isEmpty()) return false
+        val known = ArrayList<Double>(points.size)
+        for (p in points) {
+            val v = p.velocity
+            if (v != null && v.isFinite() && v >= 0.0) known.add(v)
         }
-        out.add(MovingRun(from, to))
+        if (known.size < 2 || known.size * 2 < points.size) return false
+        known.sort()
+        val n = known.size
+        val median = if (n % 2 == 1) known[n / 2] else (known[n / 2 - 1] + known[n / 2]) / 2.0
+        return median <= params.weakSignalStationaryVelocityMps
+    }
+
+    /** 停留簇之外前后是否都存在明显移动证据：用约 2 分钟窗口位移速度，避免单步噪声误判。 */
+    private fun hasMovingContext(
+        sortedPoints: List<TrackPoint>,
+        startTime: Long,
+        endTime: Long,
+        params: TimelineParams
+    ): Boolean {
+        val n = sortedPoints.size
+        if (n < 4) return false
+        // 最后一个时间小于 startTime 的点。
+        var lo = 0
+        var hi = n
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if ((sortedPoints[mid].time ?: Long.MIN_VALUE) < startTime) lo = mid + 1 else hi = mid
+        }
+        val beforeIdx = lo - 1
+        // 第一个时间大于 endTime 的点。
+        lo = 0
+        hi = n
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if ((sortedPoints[mid].time ?: Long.MIN_VALUE) <= endTime) lo = mid + 1 else hi = mid
+        }
+        val afterIdx = lo
+        if (beforeIdx < 1 || afterIdx + 1 >= n) return false
+        val beforeSpeed = contextSpeedBefore(sortedPoints, beforeIdx, params.weakSignalContextWindowMs)
+        val afterSpeed = contextSpeedAfter(sortedPoints, afterIdx, params.weakSignalContextWindowMs)
+        return beforeSpeed != null && beforeSpeed > params.weakSignalContextMinSpeedKmh &&
+            afterSpeed != null && afterSpeed > params.weakSignalContextMinSpeedKmh
+    }
+
+    private fun contextSpeedBefore(points: List<TrackPoint>, endIdx: Int, windowMs: Long): Double? {
+        val end = points[endIdx]
+        val endT = end.time ?: return null
+        var idx = endIdx - 1
+        if (idx < 0) return null
+        var chosen = idx
+        var scanned = 0
+        while (idx >= 0 && scanned < 30) {
+            val t = points[idx].time ?: break
+            chosen = idx
+            if (endT - t >= windowMs) break
+            idx--
+            scanned++
+        }
+        return stepSpeedKmh(points[chosen], end)
+    }
+
+    private fun contextSpeedAfter(points: List<TrackPoint>, startIdx: Int, windowMs: Long): Double? {
+        val start = points[startIdx]
+        val startT = start.time ?: return null
+        var idx = startIdx + 1
+        if (idx >= points.size) return null
+        var chosen = idx
+        var scanned = 0
+        while (idx < points.size && scanned < 30) {
+            val t = points[idx].time ?: break
+            chosen = idx
+            if (t - startT >= windowMs) break
+            idx++
+            scanned++
+        }
+        return stepSpeedKmh(start, points[chosen])
+    }
+
+    /**
+     * 长缺口续接：相邻两段移动行程分别贴着连续性断点两侧，且两端都在移动、缺口的速度合理时，
+     * 视为同一段行程被隧道/弱信号打断，合并并记录缺口供地图画灰色直线。围栏合成点与不同 GPX 分段不续接。
+     */
+    private fun mergeBridgedTrips(rawTrips: List<RawTrip>, params: TimelineParams): List<RawTrip> {
+        if (rawTrips.size < 2) return rawTrips
+        val sorted = rawTrips.sortedWith(
+            compareBy<RawTrip> { it.points.first().time ?: Long.MIN_VALUE }
+                .thenBy { it.points.last().time ?: Long.MIN_VALUE }
+        )
+        val out = ArrayList<RawTrip>(sorted.size)
+        for (trip in sorted) {
+            val prev = out.lastOrNull()
+            if (prev != null && canBridgeTrips(prev, trip, params)) {
+                val a = prev.points.last()
+                val b = trip.points.first()
+                val gap = bridgeGap(a, b, params)!!
+                out[out.lastIndex] = RawTrip(
+                    segmentIndex = trip.segmentIndex,
+                    points = prev.points + trip.points,
+                    boundedBefore = prev.boundedBefore,
+                    boundedAfter = trip.boundedAfter,
+                    touchesStart = prev.touchesStart,
+                    touchesEnd = trip.touchesEnd,
+                    sourceRuns = prev.sourceRuns + trip.sourceRuns,
+                    gaps = prev.gaps + gap
+                )
+            } else {
+                out.add(trip)
+            }
+        }
+        return out
+    }
+
+    private fun canBridgeTrips(prev: RawTrip, next: RawTrip, params: TimelineParams): Boolean {
+        if (next.segmentIndex != prev.segmentIndex + 1) return false
+        if (!prev.touchesEnd || !next.touchesStart) return false
+        if (!boundaryMoving(prev.points, atEnd = true, params)) return false
+        if (!boundaryMoving(next.points, atEnd = false, params)) return false
+        return bridgeGap(prev.points.last(), next.points.first(), params) != null
+    }
+
+    private fun bridgeGap(a: TrackPoint, b: TrackPoint, params: TimelineParams): TripGap? {
+        if (a.kind == KIND_GEOFENCE_PAUSE || b.kind == KIND_GEOFENCE_PAUSE) return null
+        if (a.segment != b.segment) return null
+        val ta = a.time ?: return null
+        val tb = b.time ?: return null
+        val dt = tb - ta
+        if (dt <= 0L || dt > params.maxBridgeGapMs) return null
+        val dist = distanceMeters(a.lat, a.lng, b.lat, b.lng)
+        val speedKmh = dist / 1000.0 / (dt.toDouble() / 3_600_000.0)
+        if (!speedKmh.isFinite() || speedKmh < params.bridgeMinSpeedKmh || speedKmh > params.bridgeMaxSpeedKmh) return null
+        return TripGap(
+            fromTime = ta,
+            toTime = tb,
+            fromLat = a.lat,
+            fromLng = a.lng,
+            toLat = b.lat,
+            toLng = b.lng
+        )
+    }
+
+    /** 缺口边界是否仍在移动：单点碎段无法证明静止，交给缺口速度条件兜底。 */
+    private fun boundaryMoving(points: List<TrackPoint>, atEnd: Boolean, params: TimelineParams): Boolean {
+        if (points.size < 2) return true
+        val a: TrackPoint
+        val b: TrackPoint
+        if (atEnd) {
+            a = points[points.size - 2]
+            b = points[points.size - 1]
+        } else {
+            a = points[0]
+            b = points[1]
+        }
+        val speed = stepSpeedKmh(a, b) ?: return false
+        return speed > params.edgeTrimSpeedKmh
+    }
+
+    private fun stepSpeedKmh(a: TrackPoint, b: TrackPoint): Double? {
+        val ta = a.time ?: return null
+        val tb = b.time ?: return null
+        val dt = tb - ta
+        if (dt <= 0L) return null
+        val dist = distanceMeters(a.lat, a.lng, b.lat, b.lng)
+        val speed = dist / 1000.0 / (dt.toDouble() / 3_600_000.0)
+        return speed.takeIf { it.isFinite() }
     }
 
     // ---------------- 几何与统计 ----------------
+
+    private data class TripRouteMetrics(
+        val recordedDistanceMeters: Double,
+        val estimatedGapDistanceMeters: Double,
+        val avgSpeedKmh: Double
+    )
+
+    /**
+     * 行程里程/均速口径：
+     * - 正式里程只累加缺口之外的连续记录路段，跨缺口两端直线弦长不计入；
+     * - 记录路段时长只累加各连续记录切片内部首尾时间差，不包含缺口时间；
+     * - 缺口两端直线距离单独汇总为估算值，供展示/审计参考，不进入正式里程。
+     */
+    private fun tripRouteMetrics(route: List<TrackPoint>, gaps: List<TripGap>): TripRouteMetrics {
+        val slices = ArrayList<List<TrackPoint>>()
+        if (route.isNotEmpty()) {
+            var sliceStart = 0
+            for (i in 1 until route.size) {
+                if (isGapEdge(route[i - 1], route[i], gaps)) {
+                    if (i > sliceStart) slices.add(route.subList(sliceStart, i))
+                    sliceStart = i
+                }
+            }
+            if (sliceStart < route.size) slices.add(route.subList(sliceStart, route.size))
+        }
+        var recordedDistance = 0.0
+        var recordedDurationMs = 0L
+        for (slice in slices) {
+            recordedDistance += routeDistanceMeters(slice)
+            val first = slice.firstOrNull()?.time
+            val last = slice.lastOrNull()?.time
+            if (first != null && last != null && last > first) {
+                recordedDurationMs += last - first
+            }
+        }
+        val gapDistance = gaps.sumOf { gap ->
+            distanceMeters(gap.fromLat, gap.fromLng, gap.toLat, gap.toLng)
+        }
+        val hours = recordedDurationMs.toDouble() / 3_600_000.0
+        val avgSpeed = if (hours > 0.0) recordedDistance / 1000.0 / hours else 0.0
+        return TripRouteMetrics(recordedDistance, gapDistance, avgSpeed)
+    }
+
+    private fun isGapEdge(a: TrackPoint, b: TrackPoint, gaps: List<TripGap>): Boolean {
+        if (gaps.isEmpty()) return false
+        val ta = a.time ?: return false
+        val tb = b.time ?: return false
+        return gaps.any { gap ->
+            gap.fromTime == ta && gap.toTime == tb &&
+                gap.fromLat == a.lat && gap.fromLng == a.lng &&
+                gap.toLat == b.lat && gap.toLng == b.lng
+        }
+    }
 
     private fun routeDistanceMeters(points: List<TrackPoint>): Double {
         if (points.size < 2) return 0.0
@@ -684,6 +1271,8 @@ object TimelineAnalyzer {
         var tripCount = 0
         var gapCount = 0
         var uncertainMs = 0L
+        var demotedWeakSignalStayCount = 0
+        var bridgedGapCount = 0
         fun build() = TimelineAnalysisStats(
             inputPointCount = input,
             acceptedPointCount = accepted,
@@ -697,7 +1286,9 @@ object TimelineAnalyzer {
             stayCount = stayCount,
             tripCount = tripCount,
             gapCount = gapCount,
-            uncertainDurationMs = uncertainMs
+            uncertainDurationMs = uncertainMs,
+            bridgedGapCount = bridgedGapCount,
+            demotedWeakSignalStayCount = demotedWeakSignalStayCount
         )
     }
 }

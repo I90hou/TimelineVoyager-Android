@@ -166,6 +166,19 @@ class SamplingSessionActorSuite {
 
     // ---------------- Actor FIFO / 交错执行 ----------------
 
+    @Test fun savedTrackPointKeepsAltitudeWhenTimelineStatsAreNotDisplayed() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = FakePointStore()
+        val actor = newActor(dispatcher, store)
+        val fix0 = gpsFix(0).copy(altitude = 258.4)
+
+        assertTrue(actor.submitFix(fix0, fix0.timeMs + 500))
+        advanceUntilIdle()
+
+        assertEquals(1, store.inserted.size)
+        assertEquals(258.4, store.inserted.single().altitude!!, 0.0001)
+    }
+
     @Test fun actorProcessesFixTickFixInFifoOrder() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val store = FakePointStore()

@@ -8,6 +8,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.timelinevoyager.app.data.SettingsStore
 import com.timelinevoyager.app.domain.SamplingZones
 import com.timelinevoyager.app.feature.FeatureRegistry
+import com.timelinevoyager.app.feature.GpsTrackerFeature
 import com.timelinevoyager.app.feature.GpsTrackerHost
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +30,7 @@ import org.robolectric.annotation.Config
 class GpsTrackerFeatureTest {
     private lateinit var app: Application
     private lateinit var host: GpsTrackerHost
+    private var lastLocationCallback: Triple<Double, Double, Double?>? = null
 
     @Before fun setUp() {
         app = ApplicationProvider.getApplicationContext()
@@ -38,7 +40,9 @@ class GpsTrackerFeatureTest {
             override val context: Context get() = app
             override val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
             override fun showMessage(text: String, ms: Long) {}
-            override fun onCurrentLocation(lat: Double, lng: Double, timeMs: Long) {}
+            override fun onCurrentLocation(lat: Double, lng: Double, timeMs: Long, altitude: Double?) {
+                lastLocationCallback = Triple(lat, lng, altitude)
+            }
             override fun onTrackPointSaved() {}
         }
     }
@@ -65,5 +69,18 @@ class GpsTrackerFeatureTest {
         assertEquals("dynamic", feature.samplingMode)
         assertFalse(feature.hikeHighAccuracyActive)
         assertFalse(feature.providerUnavailable)
+    }
+
+    @Test fun statusBroadcastCarriesCurrentAltitudeToHost() {
+        val feature = FeatureRegistry.createGpsTracker(host, enabled = true)!!
+        val intent = android.content.Intent(GpsTrackerFeature.STATUS_ACTION).apply {
+            putExtra(LocationTrackingService.EXTRA_ACTIVE, true)
+            putExtra(LocationTrackingService.EXTRA_CURRENT_LAT, 29.56301)
+            putExtra(LocationTrackingService.EXTRA_CURRENT_LNG, 106.55164)
+            putExtra(LocationTrackingService.EXTRA_CURRENT_ALTITUDE, 258.0)
+            putExtra(LocationTrackingService.EXTRA_CURRENT_TIME, 1_700_000_000_000L)
+        }
+        feature.onStatusIntent(intent)
+        assertEquals(Triple(29.56301, 106.55164, 258.0), lastLocationCallback)
     }
 }

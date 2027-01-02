@@ -194,8 +194,14 @@ class DefaultGpsTrackerFeature(
         savedCount = prefs.getInt(LocationTrackingService.KEY_SAVED_COUNT, 0)
         val storedLat = prefs.getString(LocationTrackingService.KEY_CURRENT_LAT, null)?.toDoubleOrNull()
         val storedLng = prefs.getString(LocationTrackingService.KEY_CURRENT_LNG, null)?.toDoubleOrNull()
+        val storedAlt = prefs.getString(LocationTrackingService.KEY_CURRENT_ALTITUDE, null)?.toDoubleOrNull()
         if (storedLat != null && storedLng != null) {
-            host.onCurrentLocation(storedLat, storedLng, prefs.getLong(LocationTrackingService.KEY_CURRENT_TIME, 0L))
+            host.onCurrentLocation(
+                storedLat,
+                storedLng,
+                prefs.getLong(LocationTrackingService.KEY_CURRENT_TIME, 0L),
+                storedAlt?.takeIf { it.isFinite() }
+            )
         }
     }
 
@@ -216,7 +222,13 @@ class DefaultGpsTrackerFeature(
         val currentLat = intent.getDoubleExtra(LocationTrackingService.EXTRA_CURRENT_LAT, Double.NaN)
         val currentLng = intent.getDoubleExtra(LocationTrackingService.EXTRA_CURRENT_LNG, Double.NaN)
         if (currentLat.isFinite() && currentLng.isFinite()) {
-            host.onCurrentLocation(currentLat, currentLng, intent.getLongExtra(LocationTrackingService.EXTRA_CURRENT_TIME, 0L))
+            val currentAlt = intent.getDoubleExtra(LocationTrackingService.EXTRA_CURRENT_ALTITUDE, Double.NaN)
+            host.onCurrentLocation(
+                currentLat,
+                currentLng,
+                intent.getLongExtra(LocationTrackingService.EXTRA_CURRENT_TIME, 0L),
+                currentAlt.takeIf { it.isFinite() }
+            )
         }
         if (wasActive != trackingActive && !trackingActive) {
             host.showMessage("GPS 记录已停止 · 已保存 $savedCount 个位置", 3200)

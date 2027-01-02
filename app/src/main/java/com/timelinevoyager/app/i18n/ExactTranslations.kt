@@ -3,6 +3,15 @@ package com.timelinevoyager.app.i18n
 
 /** English display-layer dictionary for Chinese UI/domain strings (generated translation table). */
 internal val EN_EXACT: Map<String, String> = mapOf(
+    "海拔" to "Altitude",
+    "经度" to "Lng",
+    "纬度" to "Lat",
+    "国家" to "Country",
+    "省级" to "Province",
+    "地级" to "Prefecture",
+    "县级" to "County",
+    "乡级" to "Township",
+    "经纬度与地点" to "coordinates and place",
     "CSV 引号未闭合，文件可能被截断" to "CSV has an unclosed quote; the file may be truncated",
     "CSV 缺少表头" to "CSV header is missing",
     "CSV 表头缺少纬度/经度列" to "CSV header is missing latitude/longitude columns",

@@ -24,6 +24,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -46,6 +47,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -88,6 +90,7 @@ import androidx.compose.ui.unit.sp
 import com.timelinevoyager.app.BuildConfig
 import com.timelinevoyager.app.WorkScheduler
 import com.timelinevoyager.app.data.ExportFormat
+import com.timelinevoyager.app.data.GeofenceZone
 import com.timelinevoyager.app.data.WebDavEntry
 import com.timelinevoyager.app.diagnostics.AppLog
 import com.timelinevoyager.app.domain.Band
@@ -99,14 +102,22 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Calendar
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun SettingsScreen(state: TvAppState, onClose: () -> Unit) {
-    var subPage by remember { mutableStateOf<String?>(null) }
-    BackHandler(enabled = subPage != null) { subPage = null }
+fun SettingsScreen(state: TvAppState, onClose: () -> Unit, onHideForMapPick: () -> Unit = {}) {
+    val subPage = state.settingsPage
+    BackHandler(enabled = subPage != null && !state.geofencePickMode) {
+        if (subPage == "geofence_edit") {
+            state.closeGeofenceEditor()
+            state.openSettingsPage("geofence")
+        } else {
+            state.openSettingsPage(null)
+        }
+    }
 
     Box(Modifier.fillMaxSize().background(TvColors.bg)) {
         AnimatedContent(
@@ -118,14 +129,46 @@ fun SettingsScreen(state: TvAppState, onClose: () -> Unit) {
             label = "settingsPage"
         ) { page ->
             when (page) {
-                null -> SettingsHome(state, onBack = onClose, onOpenPage = { subPage = it })
-                "impexp" -> ImportExportPage(state, onBack = { subPage = null })
-                "rules" -> RulesPage(state, onBack = { subPage = null })
+                null -> SettingsHome(state, onBack = onClose, onOpenPage = { state.openSettingsPage(it) })
+                "impexp" -> ImportExportPage(state, onBack = { state.openSettingsPage(null) })
+                "rules" -> RulesPage(state, onBack = { state.openSettingsPage(null) })
                 "gps" -> state.gpsTracker?.let { tracker ->
-                    GpsTrackingSettingsPage(tracker, onBack = { subPage = null })
-                } ?: SettingsHome(state, onBack = onClose, onOpenPage = { subPage = it })
-                "logs" -> LogsPage(state, onBack = { subPage = null })
-                else -> SettingsHome(state, onBack = onClose, onOpenPage = { subPage = it })
+                    GpsTrackingSettingsPage(tracker, onBack = { state.openSettingsPage(null) })
+                } ?: SettingsHome(state, onBack = onClose, onOpenPage = { state.openSettingsPage(it) })
+                "language" -> LanguageSettingsPage(state, onBack = { state.openSettingsPage(null) })
+                "units" -> UnitSettingsPage(state, onBack = { state.openSettingsPage(null) })
+                "geofence" -> GeofenceSettingsPage(
+                    state = state,
+                    onBack = { state.openSettingsPage(null) },
+                    onAdd = { state.startNewGeofenceDraft() },
+                    onEdit = { zone -> state.startEditGeofence(zone) }
+                )
+                "geofence_edit" -> {
+                    val draft = state.geofenceEditor
+                    if (draft != null) {
+                        GeofenceEditorPage(
+                            state = state,
+                            draft = draft,
+                            onBack = {
+                                state.closeGeofenceEditor()
+                                state.openSettingsPage("geofence")
+                            },
+                            onPickLocation = {
+                                state.requestGeofenceMapPick()
+                                onHideForMapPick()
+                            }
+                        )
+                    } else {
+                        GeofenceSettingsPage(
+                            state = state,
+                            onBack = { state.openSettingsPage(null) },
+                            onAdd = { state.startNewGeofenceDraft() },
+                            onEdit = { zone -> state.startEditGeofence(zone) }
+                        )
+                    }
+                }
+                "logs" -> LogsPage(state, onBack = { state.openSettingsPage(null) })
+                else -> SettingsHome(state, onBack = onClose, onOpenPage = { state.openSettingsPage(it) })
             }
         }
 
@@ -169,8 +212,7 @@ private fun SettingsHome(state: TvAppState, onBack: () -> Unit, onOpenPage: (Str
             val gpsTracker = state.gpsTracker
             if (gpsTracker != null) {
                 ActionCard("地理围栏", "进入启用围栏后暂停保存 GPS 点") {
-                    state.openGeofenceManager()
-                    onBack()
+                    onOpenPage("geofence")
                 }
                 ActionCard("记录配置", "速度区间动态采样、静止识别与异常过滤") { onOpenPage("gps") }
             }
@@ -202,8 +244,8 @@ private fun SettingsHome(state: TvAppState, onBack: () -> Unit, onOpenPage: (Str
             }
 
             SectionLabel("语言与单位")
-            LanguageMenuCard(state)
-            UnitMenuCard(state)
+            ActionCard("语言", languageLabel(state.languageChoice)) { onOpenPage("language") }
+            ActionCard("单位", unitLabel(state.unitSystem)) { onOpenPage("units") }
 
             Spacer(Modifier.height(8.dp))
             ActionCard(
@@ -260,7 +302,12 @@ private fun SettingsHome(state: TvAppState, onBack: () -> Unit, onOpenPage: (Str
 }
 
 @Composable
-private fun PageHeader(title: String, subtitle: String? = null, onBack: () -> Unit) {
+private fun PageHeader(
+    title: String,
+    subtitle: String? = null,
+    onBack: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null
+) {
     Row(
         Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -274,6 +321,7 @@ private fun PageHeader(title: String, subtitle: String? = null, onBack: () -> Un
                 Text(subtitle, color = TvColors.text2, fontSize = 11.5.sp, lineHeight = 16.sp, maxLines = 2)
             }
         }
+        trailing?.invoke()
     }
 }
 
@@ -401,19 +449,11 @@ private fun DataSummaryCard(summary: com.timelinevoyager.app.data.DataSummary) {
                 SummaryMetric("文件", formatInt(summary.fileCount), Modifier.weight(1f))
                 SummaryMetric("离散点", formatInt(summary.discreteCount), Modifier.weight(1f))
             }
-            if (!summary.label.isNullOrBlank() || summary.updatedAt != null) {
+            if (summary.timeStart != null && summary.timeEnd != null) {
                 Spacer(Modifier.height(10.dp))
                 Box(Modifier.fillMaxWidth().height(1.dp).background(TvColors.surface3))
                 Spacer(Modifier.height(9.dp))
-                if (!summary.label.isNullOrBlank()) {
-                    SmallLine("来源", summary.label)
-                }
-                if (summary.timeStart != null && summary.timeEnd != null) {
-                    SmallLine("时间范围", "${TvAppState.formatDateTime(summary.timeStart).take(10)} 至 ${TvAppState.formatDateTime(summary.timeEnd).take(10)}")
-                }
-                if (summary.updatedAt != null) {
-                    SmallLine("最近更新", TvAppState.formatDateTime(summary.updatedAt))
-                }
+                SmallLine("时间范围", "${TvAppState.formatDateTime(summary.timeStart).take(10)} 至 ${TvAppState.formatDateTime(summary.timeEnd).take(10)}")
             }
         }
     }
@@ -490,65 +530,301 @@ private fun MapServiceCard(state: TvAppState) {
     }
 }
 
-@Composable
-private fun LanguageMenuCard(state: TvAppState) {
-    ChoiceMenuCard(
-        title = "语言",
-        options = listOf("system" to "跟随系统", "zh" to "中文", "en" to "English"),
-        selected = state.languageChoice,
-        onSelect = state::setLanguage
-    )
+private fun languageLabel(choice: String): String = when (choice) {
+    "zh" -> "中文"
+    "en" -> "English"
+    else -> "跟随系统"
 }
 
-@Composable
-private fun UnitMenuCard(state: TvAppState) {
-    ChoiceMenuCard(
-        title = "单位",
-        options = listOf(
-            UNIT_SYSTEM_METRIC to "公制（km、m）",
-            UNIT_SYSTEM_IMPERIAL to "英制（mi、ft）"
-        ),
-        selected = state.unitSystem,
-        onSelect = state::selectUnitSystem
-    )
-}
+private fun unitLabel(system: String): String =
+    if (system == UNIT_SYSTEM_IMPERIAL) "英制（mi、ft）" else "公制（km、m）"
 
 @Composable
-private fun ChoiceMenuCard(
-    title: String,
-    options: List<Pair<String, String>>,
-    selected: String,
-    onSelect: (String) -> Unit
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val currentLabel = options.firstOrNull { it.first == selected }?.second ?: options.firstOrNull()?.second ?: "跟随系统"
-    Box(Modifier.fillMaxWidth()) {
-        ActionCard(title, currentLabel) { expanded = true }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            options.forEach { (value, label) ->
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            label,
-                            color = if (value == selected) TvColors.accent else TvColors.text,
-                            fontSize = 14.sp,
-                            fontWeight = if (value == selected) FontWeight.SemiBold else FontWeight.Normal
-                        )
-                    },
-                    leadingIcon = {
-                        Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
-                            if (value == selected) {
-                                Icon(Icons.Filled.Check, contentDescription = null, tint = TvColors.accent, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    },
-                    onClick = {
-                        expanded = false
-                        onSelect(value)
-                    }
-                )
+private fun ChoiceOptionCard(label: String, selected: Boolean, onClick: () -> Unit) {
+    TvPressSurface(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        color = TvColors.surface,
+        borderColor = if (selected) TvColors.accent else TvColors.outline,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                label,
+                color = if (selected) TvColors.accent else TvColors.text,
+                fontSize = 15.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                modifier = Modifier.weight(1f)
+            )
+            if (selected) {
+                Icon(Icons.Filled.Check, contentDescription = "已选择", tint = TvColors.accent, modifier = Modifier.size(19.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun LanguageSettingsPage(state: TvAppState, onBack: () -> Unit) {
+    val options = listOf("system" to "跟随系统", "zh" to "中文", "en" to "English")
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+        PageHeader("语言", "界面显示语言", onBack)
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            options.forEach { (value, label) ->
+                ChoiceOptionCard(label, state.languageChoice == value) {
+                    state.setLanguage(value)
+                    onBack()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UnitSettingsPage(state: TvAppState, onBack: () -> Unit) {
+    val options = listOf(
+        UNIT_SYSTEM_METRIC to "公制（km、m）",
+        UNIT_SYSTEM_IMPERIAL to "英制（mi、ft）"
+    )
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+        PageHeader("单位", "距离与速度显示单位", onBack)
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            options.forEach { (value, label) ->
+                ChoiceOptionCard(label, state.unitSystem == value) {
+                    state.selectUnitSystem(value)
+                    onBack()
+                }
+            }
+        }
+    }
+}
+
+/* ============================== Geofence Pages ============================== */
+
+@Composable
+private fun GeofenceSettingsPage(
+    state: TvAppState,
+    onBack: () -> Unit,
+    onAdd: () -> Unit,
+    onEdit: (GeofenceZone) -> Unit
+) {
+    val unitSystem = LocalUnitSystem.current
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+        PageHeader(
+            title = "地理围栏",
+            subtitle = "进入启用围栏后暂停保存 GPS 点",
+            onBack = onBack,
+            trailing = {
+                IconButton(onClick = onAdd) {
+                    Icon(Icons.Filled.Add, contentDescription = "新建地理围栏", tint = TvColors.text)
+                }
+            }
+        )
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = TvColors.surface,
+                border = BorderStroke(1.dp, TvColors.outline)
+            ) {
+                Text(
+                    "进入已启用并开启“区内暂停记录”的围栏后，连续定位确认会暂停保存 GPS 点；离开围栏后恢复记录并开启新的轨迹段。",
+                    color = TvColors.text2,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp)
+                )
+            }
+            if (state.geofences.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = TvColors.surface,
+                    border = BorderStroke(1.dp, TvColors.outline)
+                ) {
+                    Text(
+                        "还没有围栏。点击右上角 + 新建地理围栏。",
+                        color = TvColors.text2,
+                        fontSize = 13.sp,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 18.dp)
+                    )
+                }
+            } else {
+                state.geofences.forEach { zone ->
+                    val status = when {
+                        !zone.enabled -> "已关闭"
+                        zone.pauseRecording -> "区内暂停记录"
+                        else -> "仅显示"
+                    }
+                    ActionCard(
+                        title = zone.name,
+                        subtitle = "半径 ${formatLength(zone.radiusMeters.toDouble(), unitSystem)} ${lengthUnitLabel(unitSystem)} · $status"
+                    ) { onEdit(zone) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GeofenceEditorPage(
+    state: TvAppState,
+    draft: GeofenceEditorDraft,
+    onBack: () -> Unit,
+    onPickLocation: () -> Unit
+) {
+    val unitSystem = LocalUnitSystem.current
+    var showDeleteConfirm by remember(draft.zoneId) { mutableStateOf(false) }
+    val hasCenter = draft.lat != null && draft.lng != null
+    val isNew = draft.zoneId == null
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().navigationBarsPadding()) {
+        PageHeader(
+            title = if (isNew) "新建地理围栏" else "编辑地理围栏",
+            subtitle = "修改后点击保存生效",
+            onBack = onBack
+        )
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(11.dp)
+        ) {
+            SectionLabel("常规")
+            Surface(shape = RoundedCornerShape(20.dp), color = TvColors.surface, border = BorderStroke(1.dp, TvColors.outline)) {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    RuleField(
+                        label = "名称",
+                        value = draft.name,
+                        onChange = { value ->
+                            state.updateGeofenceDraft { it.copy(name = value.take(40)) }
+                        },
+                        keyboardType = KeyboardType.Text
+                    )
+                    ToggleRow(
+                        title = "启用",
+                        subtitle = "关闭后围栏不参与进入判断与暂停记录",
+                        checked = draft.enabled,
+                        onChange = { checked ->
+                            state.updateGeofenceDraft { it.copy(enabled = checked) }
+                        }
+                    )
+                    ToggleRow(
+                        title = "区内暂停记录",
+                        subtitle = "进入围栏并经连续定位确认后暂停保存 GPS 点",
+                        checked = draft.pauseRecording,
+                        onChange = { checked ->
+                            state.updateGeofenceDraft { it.copy(pauseRecording = checked) }
+                        }
+                    )
+                }
+            }
+
+            SectionLabel("位置")
+            Surface(shape = RoundedCornerShape(20.dp), color = TvColors.surface, border = BorderStroke(1.dp, TvColors.outline)) {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Text(
+                        if (hasCenter) String.format(Locale.US, "%.5f, %.5f", draft.lat, draft.lng) else "尚未选择中心点",
+                        color = if (hasCenter) TvColors.accent else TvColors.text2,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        if (hasCenter) "当前为围栏中心坐标；可在地图上重新选择。" else "需要在地图上选择围栏中心点后才能保存。",
+                        color = TvColors.text3,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp
+                    )
+                    Button(
+                        onClick = onPickLocation,
+                        enabled = !state.geofenceSaving,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp)
+                    ) { Text(if (hasCenter) "在地图上重新选择" else "在地图上选择中心点") }
+                }
+            }
+
+            SectionLabel("半径")
+            Surface(shape = RoundedCornerShape(20.dp), color = TvColors.surface, border = BorderStroke(1.dp, TvColors.outline)) {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text("围栏半径", color = TvColors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "${formatLength(draft.radiusMeters.toDouble(), unitSystem)} ${lengthUnitLabel(unitSystem)}",
+                        color = TvColors.accent,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Slider(
+                        value = draft.radiusMeters.toFloat(),
+                        onValueChange = { raw ->
+                            state.updateGeofenceDraft { it.copy(radiusMeters = raw.roundToInt().coerceIn(30, 2000)) }
+                        },
+                        valueRange = 30f..2000f
+                    )
+                    Text("拖动滑块调整半径，范围 30–2000 米。", color = TvColors.text3, fontSize = 11.5.sp)
+                }
+            }
+
+            Button(
+                onClick = { state.saveGeofenceDraft() },
+                enabled = hasCenter && !state.geofenceSaving,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp)
+            ) { Text(if (state.geofenceSaving) "保存中…" else "保存") }
+
+            if (isNew) {
+                Text("保存后会出现在地理围栏列表中，可随时修改名称、位置和半径。", color = TvColors.text3, fontSize = 11.5.sp, lineHeight = 16.sp)
+            } else {
+                Spacer(Modifier.height(4.dp))
+                TextButton(
+                    onClick = { showDeleteConfirm = true },
+                    enabled = !state.geofenceSaving,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("删除围栏", color = TvColors.danger) }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = TvColors.surface2,
+            titleContentColor = TvColors.text,
+            textContentColor = TvColors.text2,
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("删除围栏？", fontSize = 18.sp, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Text(
+                    "删除“${draft.name.trim().ifBlank { "未命名围栏" }}”后，该围栏范围和区内暂停记录规则都会移除。",
+                    fontSize = 13.5.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteConfirm = false
+                    state.deleteGeofenceDraft()
+                }) { Text("删除", color = TvColors.danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("取消", color = TvColors.text2) }
+            }
+        )
     }
 }
 

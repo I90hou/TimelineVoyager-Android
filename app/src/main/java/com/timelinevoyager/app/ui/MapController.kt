@@ -73,6 +73,7 @@ class MapController(private val context: Context) {
         private set
     private var playbackJson: String = GeoJsonBuilder.EMPTY
     private var timelineHighlightJson: String = GeoJsonBuilder.EMPTY
+    private var timelineTripsJson: String = GeoJsonBuilder.EMPTY
     private var heatVisible: Boolean = false
     private var adminCountyJson: String = EMPTY_ADMIN
     private var adminProvinceJson: String = EMPTY_ADMIN
@@ -102,7 +103,14 @@ class MapController(private val context: Context) {
         private const val SRC_HEAT = "tv-heat-src"
         private const val SRC_PLAYBACK = "tv-playback-src"
         private const val SRC_TIMELINE_HIGHLIGHT = "tv-timeline-highlight-src"
+        private const val SRC_TIMELINE_TRIPS = "tv-timeline-trips-src"
+        private const val LAYER_TIMELINE_TRIPS_CASING = "tv-timeline-trips-casing"
+        private const val LAYER_TIMELINE_TRIPS_LINE = "tv-timeline-trips-line"
+        private const val LAYER_TIMELINE_TRIPS_GAP = "tv-timeline-trips-gap"
+        private const val LAYER_TIMELINE_LINE_CASING = "tv-timeline-highlight-casing"
         private const val LAYER_TIMELINE_LINE = "tv-timeline-highlight-line"
+        private const val LAYER_TIMELINE_GAP_CASING = "tv-timeline-highlight-gap-casing"
+        private const val LAYER_TIMELINE_GAP = "tv-timeline-highlight-gap"
         private const val LAYER_TIMELINE_POINT = "tv-timeline-highlight-point"
         private const val SRC_GEOFENCES = "tv-geofences-src"
         private const val SRC_CURRENT_LOCATION = "tv-current-location-src"
@@ -280,6 +288,7 @@ class MapController(private val context: Context) {
         ))
         st.addSource(GeoJsonSource(SRC_PLAYBACK, playbackJson))
         st.addSource(GeoJsonSource(SRC_TIMELINE_HIGHLIGHT, timelineHighlightJson))
+        st.addSource(GeoJsonSource(SRC_TIMELINE_TRIPS, timelineTripsJson))
         st.addSource(GeoJsonSource(SRC_GEOFENCES, geofencesJson))
         st.addSource(GeoJsonSource(SRC_CURRENT_LOCATION, currentLocationJson))
 
@@ -429,24 +438,74 @@ class MapController(private val context: Context) {
                 PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
             )
         )
-        // 时间轴选中的行程/停留高亮：暖橙色与蓝灰轨迹区分，风格沿用现有深色描边
+        // 日时间轴所有行程：每条行程按分类色着色，沿用深色描边与底图/基础轨迹分离；缺口段单独灰色虚线
+        val notGap = Expression.neq(Expression.get("kind"), Expression.literal("gap"))
+        val isGap = Expression.eq(Expression.get("kind"), Expression.literal("gap"))
         st.addLayer(
-            LineLayer(LAYER_TIMELINE_LINE, SRC_TIMELINE_HIGHLIGHT).withProperties(
-                PropertyFactory.lineColor(Color.parseColor("#FFB020")),
-                PropertyFactory.lineOpacity(1.0f),
-                PropertyFactory.lineWidth(5.0f),
+            LineLayer(LAYER_TIMELINE_TRIPS_CASING, SRC_TIMELINE_TRIPS).withProperties(
+                PropertyFactory.lineColor(Color.argb(135, 8, 10, 14)),
+                PropertyFactory.lineOpacity(0.62f),
+                PropertyFactory.lineWidth(5.2f),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                 PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
-            )
+            ).withFilter(notGap)
         )
         st.addLayer(
-            CircleLayer(LAYER_TIMELINE_POINT, SRC_TIMELINE_HIGHLIGHT).withProperties(
-                PropertyFactory.circleRadius(9.0f),
-                PropertyFactory.circleColor(Color.parseColor("#FFB020")),
-                PropertyFactory.circleStrokeWidth(3.0f),
-                PropertyFactory.circleStrokeColor(Color.WHITE),
-                PropertyFactory.circleStrokeOpacity(1.0f)
-            )
+            LineLayer(LAYER_TIMELINE_TRIPS_LINE, SRC_TIMELINE_TRIPS).withProperties(
+                PropertyFactory.lineColor(Expression.get("color")),
+                PropertyFactory.lineOpacity(0.88f),
+                PropertyFactory.lineWidth(3.1f),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+            ).withFilter(notGap)
+        )
+        st.addLayer(
+            LineLayer(LAYER_TIMELINE_TRIPS_GAP, SRC_TIMELINE_TRIPS).withProperties(
+                PropertyFactory.lineColor(Expression.get("color")),
+                PropertyFactory.lineOpacity(0.88f),
+                PropertyFactory.lineWidth(2.4f),
+                PropertyFactory.lineDasharray(arrayOf(2.0f, 2.0f)),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+            ).withFilter(isGap)
+        )
+        // 时间轴选中的行程/停留高亮：颜色与对应行程分类色一致，不再使用实心大圆点
+        st.addLayer(
+            LineLayer(LAYER_TIMELINE_LINE_CASING, SRC_TIMELINE_HIGHLIGHT).withProperties(
+                PropertyFactory.lineColor(Color.argb(150, 8, 10, 14)),
+                PropertyFactory.lineOpacity(0.72f),
+                PropertyFactory.lineWidth(7.0f),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+            ).withFilter(Expression.eq(Expression.get("kind"), Expression.literal("line")))
+        )
+        st.addLayer(
+            LineLayer(LAYER_TIMELINE_LINE, SRC_TIMELINE_HIGHLIGHT).withProperties(
+                PropertyFactory.lineColor(Expression.get("color")),
+                PropertyFactory.lineOpacity(0.98f),
+                PropertyFactory.lineWidth(4.6f),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+            ).withFilter(Expression.eq(Expression.get("kind"), Expression.literal("line")))
+        )
+        st.addLayer(
+            LineLayer(LAYER_TIMELINE_GAP_CASING, SRC_TIMELINE_HIGHLIGHT).withProperties(
+                PropertyFactory.lineColor(Color.argb(130, 8, 10, 14)),
+                PropertyFactory.lineOpacity(0.60f),
+                PropertyFactory.lineWidth(5.4f),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+            ).withFilter(isGap)
+        )
+        st.addLayer(
+            LineLayer(LAYER_TIMELINE_GAP, SRC_TIMELINE_HIGHLIGHT).withProperties(
+                PropertyFactory.lineColor(Expression.get("color")),
+                PropertyFactory.lineOpacity(0.92f),
+                PropertyFactory.lineWidth(3.2f),
+                PropertyFactory.lineDasharray(arrayOf(2.0f, 2.0f)),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+            ).withFilter(isGap)
         )
         st.addLayer(
             CircleLayer(LAYER_DOTS, SRC_DOTS).withProperties(
@@ -456,6 +515,18 @@ class MapController(private val context: Context) {
                 PropertyFactory.circleStrokeColor(Color.parseColor("#141518")),
                 PropertyFactory.circleStrokeOpacity(0.9f)
             )
+        )
+        // 圆点仅渲染 kind=point 的停留点/行程起终点，半透明且颜色跟随对应行程分类色；
+        // 路线顶点 kind=line 被过滤，不再被 CircleLayer 画成大圆点。
+        st.addLayer(
+            CircleLayer(LAYER_TIMELINE_POINT, SRC_TIMELINE_HIGHLIGHT).withProperties(
+                PropertyFactory.circleRadius(5.0f),
+                PropertyFactory.circleColor(Expression.get("color")),
+                PropertyFactory.circleOpacity(0.55f),
+                PropertyFactory.circleStrokeWidth(1.0f),
+                PropertyFactory.circleStrokeColor(Expression.get("color")),
+                PropertyFactory.circleStrokeOpacity(0.45f)
+            ).withFilter(Expression.eq(Expression.get("kind"), Expression.literal("point")))
         )
         st.addLayer(
             CircleLayer(LAYER_PLAYBACK, SRC_PLAYBACK).withProperties(
@@ -546,6 +617,7 @@ class MapController(private val context: Context) {
         // 避免样式重载时先清空再回灌造成闪烁与额外大字符串拷贝。
         st.getSourceAs<GeoJsonSource>(SRC_PLAYBACK)?.setGeoJson(playbackJson)
         st.getSourceAs<GeoJsonSource>(SRC_TIMELINE_HIGHLIGHT)?.setGeoJson(timelineHighlightJson)
+        st.getSourceAs<GeoJsonSource>(SRC_TIMELINE_TRIPS)?.setGeoJson(timelineTripsJson)
         st.getSourceAs<GeoJsonSource>(SRC_GEOFENCES)?.setGeoJson(geofencesJson)
         st.getSourceAs<GeoJsonSource>(SRC_CURRENT_LOCATION)?.setGeoJson(currentLocationJson)
         heatSourceShown = false
@@ -626,10 +698,16 @@ class MapController(private val context: Context) {
         style?.getSourceAs<GeoJsonSource>(SRC_DOTS)?.setGeoJson(json)
     }
 
-    /** 设置时间轴选中高亮（停留点位或行程 LineString）；null 清除。 */
+    /** 设置时间轴选中高亮（停留点位或行程路线）；null 清除。 */
     fun setTimelineHighlight(json: String?) {
         timelineHighlightJson = json ?: GeoJsonBuilder.EMPTY
         style?.getSourceAs<GeoJsonSource>(SRC_TIMELINE_HIGHLIGHT)?.setGeoJson(timelineHighlightJson)
+    }
+
+    /** 设置日视图全部行程路线（每条行程按分类色区分）；非日视图传 null/空清除。 */
+    fun setTimelineTrips(json: String?) {
+        timelineTripsJson = json ?: GeoJsonBuilder.EMPTY
+        style?.getSourceAs<GeoJsonSource>(SRC_TIMELINE_TRIPS)?.setGeoJson(timelineTripsJson)
     }
 
     fun setGeofencesJson(json: String) {
@@ -908,6 +986,13 @@ class MapController(private val context: Context) {
     fun setZoom(zoom: Double) {
         val m = map ?: return
         m.animateCamera(CameraUpdateFactory.zoomTo(zoom.coerceIn(1.0, 18.0)), 90)
+    }
+
+    /** 当前地图相机中心；用于地图选点开始时定位到用户正在查看的区域。 */
+    fun currentCenter(): Pair<Double, Double>? {
+        val target = map?.cameraPosition?.target ?: return null
+        if (!target.latitude.isFinite() || !target.longitude.isFinite()) return null
+        return target.latitude to target.longitude
     }
 
     fun focus(lat: Double, lng: Double, zoom: Double = 13.0) {

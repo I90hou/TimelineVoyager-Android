@@ -214,9 +214,23 @@ fun TvApp(state: TvAppState) {
         }
     }
 
-    BackHandler(enabled = showSettings || state.sheetExpanded || state.playbackActive) {
+    LaunchedEffect(state.geofenceReturnRequested) {
+        if (state.geofenceReturnRequested) {
+            showSettings = true
+            state.consumeGeofenceReturnRequest()
+        }
+    }
+
+    BackHandler(enabled = showSettings || state.geofencePickMode || state.sheetExpanded || state.playbackActive) {
         when {
-            showSettings -> showSettings = false
+            state.geofencePickMode -> {
+                state.cancelGeofencePick()
+                showSettings = true
+            }
+            showSettings -> {
+                showSettings = false
+                state.onSettingsClosed()
+            }
             state.sheetExpanded -> state.sheetExpanded = false
             state.playbackActive -> state.stopPlayback()
         }
@@ -225,10 +239,17 @@ fun TvApp(state: TvAppState) {
     Box(Modifier.fillMaxSize().background(TvColors.bg)) {
         MapScreen(
             state,
-            onOpenSettings = { showSettings = true },
+            onOpenSettings = {
+                if (state.geofencePickMode) state.cancelGeofencePick()
+                showSettings = true
+            },
             onRequestGpsPermission = { locateOnly ->
                 locateAfterPermission = locateOnly
                 gpsPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            },
+            onCancelGeofencePick = {
+                state.cancelGeofencePick()
+                showSettings = true
             }
         )
 
@@ -237,7 +258,11 @@ fun TvApp(state: TvAppState) {
             enter = slideInHorizontally(tween(240)) { it } + fadeIn(tween(180)),
             exit = slideOutHorizontally(tween(200)) { it } + fadeOut(tween(140))
         ) {
-            SettingsScreen(state, onClose = { showSettings = false; state.onSettingsClosed() })
+            SettingsScreen(
+                state,
+                onClose = { showSettings = false; state.onSettingsClosed() },
+                onHideForMapPick = { showSettings = false }
+            )
         }
 
         if (showBackgroundGuide) {
