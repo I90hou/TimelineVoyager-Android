@@ -317,6 +317,7 @@ fun MapScreen(
                 .fillMaxWidth()
                 .onSizeChanged {
                     bottomOverlayHeightPx = it.height
+                    state.mapController.setBottomOverlayPx(it.height)
                     if (!state.sheetExpanded) bottomChromeHeightPx = it.height
                 }
         ) {
@@ -1813,16 +1814,19 @@ private fun TimelineEventRow(
         Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) {
             when (event) {
                 is StayEvent -> {
+                    val color = Color(android.graphics.Color.parseColor(TripPalette.placeHexFor(event.placeNumber)))
                     Box(
-                        Modifier.size(24.dp).clip(CircleShape).border(1.5.dp, if (selected) TvColors.accent else TvColors.text2, CircleShape),
+                        Modifier.size(24.dp).clip(CircleShape)
+                            .background(color.copy(alpha = if (selected) 0.28f else 0.14f))
+                            .border(1.5.dp, color.copy(alpha = 0.92f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("${event.placeNumber}", color = if (selected) TvColors.accent else TvColors.text2, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text("${event.placeNumber}", color = color, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 is TripEvent -> {
                     val color = Color(android.graphics.Color.parseColor(TripPalette.hexFor(event.tripNumber)))
-                    Box(Modifier.size(9.dp).clip(CircleShape).background(color))
+                    Box(Modifier.size(9.dp).clip(CircleShape).background(color.copy(alpha = 0.78f)))
                 }
                 else -> Unit
             }
@@ -1857,7 +1861,7 @@ private fun TimelineEventRow(
                     is TripEvent -> buildString {
                         append("${formatDistance(event.distanceMeters / 1000.0, unitSystem)} $distUnit")
                         append(" · ${formatTimelineDuration(event.durationMs)}")
-                        append(" · 记录路段均速 ${formatSpeed(event.avgSpeedKmh, unitSystem)} $speedUnit")
+                        append(" · 平均速度 ${formatSpeed(event.avgSpeedKmh, unitSystem)} $speedUnit")
                     }
                     else -> ""
                 },

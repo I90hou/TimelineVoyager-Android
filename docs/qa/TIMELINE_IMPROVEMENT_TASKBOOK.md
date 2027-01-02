@@ -104,3 +104,24 @@
   - 全量 `testDebugUnitTest`：44 个套件、391 个测试，0 失败、0 错误、1 个既有真实备份日验证跳过。
   - `lintDebug` 通过；`assembleDebug`、`assembleRelease` 构建通过。
   - 未改停留识别参数、未改采样与 GPS 采集、未操作真机。
+
+---
+
+## 追加任务：同地缺口推断停留 G1–G4（2027-01-02，按评审修订版分阶段）
+
+- 目标：解决室内停留导致定位中断时，行程→行程之间缺口不能识别为停留的问题；按用户评审意见先 G4，再 G1–G3，不重构既有 `mergeBridgedTrips`，G10 暂缓。
+- 范围与约束：
+  1. 新增 `TimelineParams`：`inferredStayEnabled=true`、`inferredStayMaxGapMs=12h`、`inferredStaySamePlaceMeters=100m`、`inferredStayBoundaryAccuracyMeters=50m`；
+  2. G4 行程→行程：至少一侧边界静止（≤2km/h）才推断，两侧都移动拒绝，记录 `LEFT/RIGHT/BOTH` 证据；
+  3. G1–G3 复用共同条件 C0，并分别检查停留质心距离 / 停留中心到行程边界点距离；
+  4. 推断留统一 `inferred=true / INCOMPLETE / LOW`、稳定 ID `stay-inferred-<start>-<end>`；多缺口不串联；关闭开关与旧版结果一致；
+  5. 日视图有效缓冲取 `max(4h, 12h)`，`clipToRange` 对推断停留保留稳定 ID 与完整边界证据点；
+  6. 不写数据库、不伪造原始点、不修改行程 route/正式里程/缺口估算/记录路段均速，不改设置项与导出协议。
+- 新增测试：`TimelineInferredStaySuite` 20 项、`TimelineStayGapInferenceSuite` 13 项。
+- 执行结果（2027-01-02）：
+  - `TimelineAnalysis.kt` 新增 G1–G4 统一入口 `resolveSamePlaceGapStays`、共同条件 `commonSamePlaceBoundary`、统一统计 `inferredStayCount`；
+  - `TvAppState.kt` 围栏暂停合成点窗口改用 `TimelineAnalyzer.dayContextBufferMs(TimelineParams.DEFAULT)`；
+  - G6/G7 回归：既有 `TunnelTimelineSuite` 与关闭推断对比测试通过，未重写既有桥接；
+  - 真机 2027-01-02 数据只读复算：确认停留 2 个、G4 推断停留 1 个（14:42:14–16:20:38，98.4 分钟）、行程 2 段指标与关闭推断一致、剩余缺口 3 个；
+  - 全量 `testDebugUnitTest`：**47 个套件、428 个测试，0 失败、0 错误、1 跳过（427 通过）**；`lintDebug` 0 errors / 35 warnings；`assembleDebug` 成功；
+  - G10 未实现；UI 未新增“约/估计”标识，待产品确认；改动未提交、未推送、未发布、未安装真机。

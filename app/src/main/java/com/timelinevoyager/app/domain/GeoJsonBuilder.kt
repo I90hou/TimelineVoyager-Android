@@ -30,9 +30,9 @@ object GeoJsonBuilder {
     }
 
     /** 时间轴选中的停留高亮：单个点（半透明、颜色由属性传入）。 */
-    fun timelineStayJson(lat: Double, lng: Double, color: String = TripPalette.STAY_COLOR): String =
+    fun timelineStayJson(lat: Double, lng: Double, color: String = TripPalette.placeHexFor(1)): String =
         "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"geometry\":{\"type\":\"Point\",\"coordinates\":[" +
-            lng + "," + lat + "]},\"properties\":{\"color\":\"" + color + "\",\"kind\":\"point\"}}]}"
+            lng + "," + lat + "]},\"properties\":{\"color\":\"" + color + "\",\"kind\":\"stay\"}}]}"
 
     /** 跨缺口续接段在地图上的灰色，与灰色缺失段语义一致。 */
     const val TRIP_GAP_COLOR = "#8E949E"

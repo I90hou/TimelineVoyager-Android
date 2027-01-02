@@ -127,7 +127,7 @@ GPS TRACK 采用 **“采集与时间轴分析分离”** 的结构：
 | 轨迹连线规则 | `domain/LineRules.kt` | 点是否可连线、默认/严格/宽松/全部连线规则、折线构建与抽样 |
 | 轨迹运动策略 | `domain/TrackMotionPolicy.kt` | 高速漂移候选、连续性判断、高速跳点过滤 |
 | 地图 GeoJSON | `domain/GeoJsonBuilder.kt` | 点/折线/速度着色/时间轴行程路线/灰色缺口段/起终点圆点输出 |
-| 时间轴 UI 调用 | `ui/TvAppState.kt` | 日视图筛选、读取围栏暂停历史、构造 ±4h 窗口、调用 `analyzeDay`、地图高亮更新 |
+| 时间轴 UI 调用 | `ui/TvAppState.kt` | 日视图筛选、读取围栏暂停历史、按有效缓冲（默认 12h）构造窗口、调用 `analyzeDay`、地图高亮更新 |
 | 地图控制器 | `ui/MapController.kt` | MapLibre source/layer 更新、轨迹/高亮/取景避让 |
 
 ---
@@ -985,9 +985,8 @@ sealed interface TimelineEvent {
 事件类型：
 
 1. `StayEvent`
-   - `id`、`placeNumber`、`lat/lng`（成员点质心）、`startTime/endTime`、`points`（原始点引用，不修改）、`linkedPhotos`、`quality`；
-   - `status = CONFIRMED`；
-   - `confidence` 规则见 8.5。
+   - `id`、`placeNumber`、`lat/lng`（成员点质心）、`startTime/endTime`、`points`（原始点引用，不修改）、`linkedPhotos`、`quality`、`inferred`、`boundaryRestEvidence`；
+   - 常规停留 `status = CONFIRMED`；同地缺口推断停留 `inferred = true`、`status = INCOMPLETE`、`confidence = LOW`，见 8.11.1；
 2. `TripEvent`
    - `id`、`tripNumber`、`startLat/Lng`、`endLat/Lng`、`startTime/endTime`、`distanceMeters`、`avgSpeedKmh`、`route`、`quality`、`status`、`confidence`、`gaps: List<TripGap>`、`estimatedGapDistanceMeters`；
 3. `GapEvent`
@@ -1006,7 +1005,7 @@ data class TripGap(
 )
 ```
 
-`TimelineAnalysisStats` 包含输入/接受点数、各类排除计数、孤立跳点、连续性断点、丢弃短移动、停留/行程/缺口计数、`uncertainDurationMs`、`bridgedGapCount`、`demotedWeakSignalStayCount`。
+`TimelineAnalysisStats` 包含输入/接受点数、各类排除计数、孤立跳点、连续性断点、丢弃短移动、停留/行程/缺口计数、`inferredStayCount`、`uncertainDurationMs`、`bridgedGapCount`、`demotedWeakSignalStayCount`。其中 `stayCount` 为最终展示停留总数（含推断停留），`uncertainDurationMs` 只统计剩余 `GapEvent`，不把推断停留算作未知缺口。
 
 ### 8.2 集中参数 `TimelineParams`
 
@@ -1029,6 +1028,10 @@ data class TripGap(
 | `weakSignalContextWindowMs` | 120,000 ms | 弱信号周边移动证据窗口 |
 | `weakSignalContextMinSpeedKmh` | 15.0 km/h | 周边移动速度阈值 |
 | `weakSignalStationaryVelocityMps` | 1.0 m/s | Doppler 静止证据中位数上限 |
+| `inferredStayEnabled` | true | 是否启用同地缺口推断停留；关闭后事件、ID、统计与旧版完全一致 |
+| `inferredStayMaxGapMs` | 12 h | 单个缺口推断停留的最大时长 |
+| `inferredStaySamePlaceMeters` | 100 m | 缺口两端同地点判定距离上限 |
+| `inferredStayBoundaryAccuracyMeters` | 50 m | 推断边界点必须为有效精度且不超过该值 |
 
 > 说明：上面 `maxPlausibleSpeedKmh` 注释写“异常跳变上限”，实际默认值 1200；采样层 `MAX_PLAUSIBLE_SPEED_MPS = 350` 等价 1260 km/h。两处不是同一个常量，但均覆盖民航巡航并留有差异余量；审核时可按“跨层阈值是否应统一”单独评估。
 
@@ -1072,6 +1075,18 @@ data class TripGap(
    - 否则：不猜测删除，保留当前 `cur`，`i++`（后续继续尝试衔接）。
 
 `isImplausibleJump`：时间差 `dt<=0` 返回 false（注意：在时间轴清理阶段时间相同的点已合并；严格时间倒序在 split 阶段处理）；否则计算 `dist / dt` 是否 `> maxPlausibleSpeedKmh`（默认 1200 km/h）。
+
+#### 8.4.3 室内弱信号单点往返漂移（`removeIsolatedDriftSpikes`）
+
+在 `removeSinglePointOutliers` 之后、`splitContinuity` 之前执行，仅忽略分析点列中的孤立漂移点，不修改原始数据库与导出数据：
+
+- 仅处理 `kind == track` 的孤立单点，且前后点都存在；相邻点已被删除时跳过，不连续删除；
+- 时间递增，且与前、后点的时间差均不超过 `maxGapMs`，不跨越定位缺口；
+- 该点到前后点距离均 ≥ `driftSpikeMinExcursionMeters`（默认 50m）；
+- 前后点彼此距离 ≤ `driftSpikeMaxReturnGapMeters`（默认 30m），且不超过两侧跳出距离较小值的一半，形成“跳出去又跳回来”；
+- 当前点有有效 Doppler 速度且 ≤ `driftSpikeMaxStationaryVelocityMps`（默认 1 m/s），相邻三点至少有 2 个有效速度且中位数 ≤ 该值；速度缺失或证据不足时保守保留。
+
+2027-01-02 真机复算：剔除 18:17:39（跳出 123.9m / 回位 105.6m，前后点间距 21.0m）与 18:25:23（跳出 77.3m / 回位 78.4m，前后点间距 2.7m）两个零速度单点后，伪行程 3 消失，恢复 18:11–18:28 的 17.55 分钟停留；真实行程 1（2299.12m / 3.42km/h / 40 点）与行程 2（2306.45m / 3.50km/h / 44 点）保持不变。
 
 ### 8.5 连续段切分（`splitContinuity`）
 
@@ -1264,7 +1279,7 @@ v_{\text{bridge}} = \frac{\operatorname{haversineKm}(a,b)}{dt/3600000}
 > 里程/均速口径（2027-01-02 审查修复后）：合并后的 `TripEvent.route = prev.points + trip.points` 仍直接拼接用于渲染；但 `tripRouteMetrics(route, gaps)` 会按缺口边把路线切成连续记录切片：
 > - `distanceMeters` 只累加各连续记录切片的 haversine 里程，**不包含缺口两端的直线弦长**；
 > - `estimatedGapDistanceMeters` 单独汇总 `TripGap` 两端直线距离，仅作为估算信息，不进入正式里程、统计或后续汇总；
-> - `avgSpeedKmh` 使用“记录片段里程 / 各连续记录切片内部首尾时间跨度之和”，**不包含缺口时间**；界面标注为“记录路段均速”；
+> - `avgSpeedKmh` 使用“记录片段里程 / 各连续记录切片内部首尾时间跨度之和”，**不包含缺口时间**；界面标注为“平均速度”（原“记录路段均速”）；
 > - 日裁剪和跨午夜缺口沿用同一口径，跨午夜被裁掉的缺口不会在两天中重复累计估算距离或正式里程。
 
 ### 8.10 短移动过滤
@@ -1325,14 +1340,42 @@ v_{\text{bridge}} = \frac{\operatorname{haversineKm}(a,b)}{dt/3600000}
 - 已知精度列表排序后计算中位数（与弱信号中位数规则一致）；
 - 返回 `TimelinePointQuality(totalPoints, goodAccuracyPoints, unknownAccuracyPoints, medianAccuracyMeters)`。
 
+### 8.11.1 同地缺口推断停留（G1–G4，2027-01-02）
+
+在 `mergeBridgedTrips` 与短移动过滤之后独立执行 `resolveSamePlaceGapStays`，不修改既有行程桥接、`TripEvent.route`、正式里程、缺口估算距离或记录路段均速。仅当 `inferredStayEnabled=true` 时运行；关闭时直接回落到原有的“确认停留 + 剩余缺口”。
+
+**共同条件 C0（G1–G4 复用）**：
+
+1. 缺口时长 `15 min <= gap <= 12 h`；
+2. 缺口左右边界所在事件各有至少 2 个原始点，边界点时间非空；
+3. 边界点不是 `geofence_pause` 合成点；
+4. 左右边界点 `segment` 均非空且相同（不同记录 Session/GPX 分段不推断）；
+5. 左右边界点精度均有效（非 null、有限、>0、`<= 50 m`）；
+6. 左右边界点距离 `<= 100 m`。
+
+按缺口时间从左到右逐个判断；同一缺口若一侧同时贴着停留与行程（边界归属不唯一），保留为 `GapEvent` 不推断。
+
+| 规则 | 边界组合 | 额外条件 | 输出 |
+|---|---|---|---|
+| G1 | 停留 → 停留 | 两个确认停留质心距离 `<= 100 m` | 合并为一个推断停留：时间覆盖两侧停留，points 为两侧原始点，中心取合并点质心；消费两侧原确认停留与缺口 |
+| G2 | 停留 → 行程 | 左侧停留中心到右侧行程首点距离 `<= 100 m` | 推断停留结束时间延长到右侧行程首点，中心保持左侧停留中心，points 共享右侧行程边界原始点；行程不变 |
+| G3 | 行程 → 停留 | 左侧行程末点到右侧停留中心距离 `<= 100 m` | 推断停留开始时间提前到左侧行程末点，中心保持右侧停留中心，points 共享左侧行程边界原始点；行程不变 |
+| G4 | 行程 → 行程 | 至少一侧边界静止 | 推断停留覆盖整个缺口：时间等于缺口起止，中心取两侧边界点均值，points 仅引用两个边界原始点；记录 `boundaryRestEvidence=LEFT/RIGHT/BOTH` |
+
+G4 边界静止判定复用 `edgeTrimSpeedKmh=2.0 km/h`：左侧取行程最后两点速度，右侧取行程最先两点速度；两侧都移动、边界点数不足或精度不满足时拒绝推断。
+
+G1–G4 输出统一为 `inferred=true`、`status=INCOMPLETE`、`confidence=LOW`、稳定 ID `stay-inferred-<start>-<end>`。推断停留是终止节点，不会作为后续缺口端点；已被合并/延长的原确认停留退出 active，多个缺口不串联（G14 冲突按从左到右确定处理）。G10（仅稀疏原始点推断停留）明确暂缓，未实现。
+
+跨午夜日视图：`analyzeDay` 的有效缓冲取 `max(4h, inferredStayMaxGapMs)`（默认 12h）；`clipToRange` 对推断停留保留稳定 ID、完整边界证据点与 `LOW` 置信度，仅裁剪自然日起止时间。`stats.stayCount` 计入推断停留，另有 `stats.inferredStayCount` 单独统计；推断停留消费的缺口不再生成 `GapEvent`。
+
 ### 8.12 Gap 事件
 
-仅来自 `unbridgedGaps`（即连续段断点且未被桥接的原始 Gap）：
+仅来自 `unbridgedGaps` 中未被 G1–G4 同地推断消费的缺口（即连续段断点且未被桥接/推断消费的原始 Gap）：
 
 - `GapEvent(id="gap-${start}-${end}", startTime=start, endTime=end, reason=LOCATION_GAP, status=UNCERTAIN, confidence=LOW)`；
 - `stats.uncertainDurationMs = gapEvents.sumOf { durationMs }`。
 
-设计原则：**数据缺失不能被伪造成停留**；有真实定位但信号差被过滤的点也不应伪装为必然停留。
+设计原则：**数据缺失不能被伪造成确认停留**；不能证明同地或有明确围栏暂停语义的缺口，只输出 `GapEvent` 或用于跨缺口续接，不生成 `StayEvent`。G1–G4 推断停留只是有边界证据的低置信度估计，`inferred=true / INCOMPLETE / LOW`，不补写原始点、不改变行程 route/里程/均速。
 
 ### 8.13 事件排序与不变量
 
@@ -1346,15 +1389,16 @@ v_{\text{bridge}} = \frac{\operatorname{haversineKm}(a,b)}{dt/3600000}
 
 #### 窗口
 
-`analyzeDay(rawPoints, dayStart, dayEnd, params, zone, bufferMs=4h)`：
+`analyzeDay(rawPoints, dayStart, dayEnd, params, zone, bufferMs=DAY_CONTEXT_BUFFER_MS)`（`DAY_CONTEXT_BUFFER_MS` 为 4h，实际有效缓冲见下）：
 
 1. `dayEnd <= dayStart` → 返回空 `TimelineResult`；
-2. `windowStart = dayStart - bufferMs`；`windowEnd = dayEnd + bufferMs`；
-3. 过滤 `p.time != null && p.time in windowStart..windowEnd`；
-4. 对窗口点执行完整 `analyze(...)`；
-5. 调用 `clipToRange(result, dayStart, dayEnd, params, zone)`。
+2. 有效缓冲 `effectiveBufferMs = dayContextBufferMs(params, bufferMs)`：启用推断时取 `max(bufferMs, inferredStayMaxGapMs)`（默认 12h），关闭推断时为 `4h`；
+3. `windowStart = dayStart - effectiveBufferMs`；`windowEnd = dayEnd + effectiveBufferMs`；
+4. 过滤 `p.time != null && p.time in windowStart..windowEnd`；
+5. 对窗口点执行完整 `analyze(...)`；
+6. 调用 `clipToRange(result, dayStart, dayEnd, params, zone)`。
 
-这样跨午夜停留/行程先在连续窗口内正确识别，再裁剪到自然日，避免旧版“按天直接取点”把跨午夜事件生硬截断导致每天重新识别/重复或切断。
+这样跨午夜停留/行程及最多 12 小时的跨午夜同地缺口推断都能先在完整窗口内识别，再裁剪到自然日，避免旧版“按天直接取点”把跨午夜事件生硬截断导致每天重新识别/重复或切断。
 
 #### 停留裁剪
 
@@ -1362,13 +1406,13 @@ v_{\text{bridge}} = \frac{\operatorname{haversineKm}(a,b)}{dt/3600000}
 
 - 跳过 `startTime >= rangeEnd || endTime <= rangeStart`；
 - `start = max(stay.startTime, rangeStart)`、`end = min(stay.endTime, rangeEnd)`；`end <= start` 跳过；
-- `pts = stay.points.filter { time != null && time in rangeStart..rangeEnd }`（代码为闭区间）；
+- `pts = stay.points.filter { time != null && time in rangeStart..rangeEnd }`（代码为闭区间）；**推断停留例外**：保留完整边界证据点，仅裁剪事件起止时间；
 - `photos` 同理闭区间过滤；
 - 按新的 `start` 排序；
 - 重新执行地点编号（anchors 100m 复用）；
-- 重新计算 quality 与 confidence（规则同 8.11，但使用裁剪后的 points）；
-- 重新生成 id `"stay-${newStart}-${placeNumber}"`；
-- `status` 保留 base status，`linkedPhotos` 为裁剪后的照片。
+- 重新计算 quality 与 confidence（规则同 8.11，但使用裁剪后的 points）；推断停留固定保留 `LOW`；
+- 常规停留重新生成 id `"stay-${newStart}-${placeNumber}"`；推断停留保留稳定 ID `stay-inferred-<原start>-<原end>`，保证跨午夜两天对应同一推断事件；
+- `status` 与 `inferred`、`boundaryRestEvidence` 保留 base 值，`linkedPhotos` 为裁剪后的照片。
 
 #### 行程裁剪
 
@@ -1428,9 +1472,9 @@ v_{\text{bridge}} = \frac{\operatorname{haversineKm}(a,b)}{dt/3600000}
 
 #### 裁剪后的 stats
 
-- `stayCount / tripCount / gapCount / uncertainDurationMs / bridgedGapCount` 更新为裁剪后计数；
+- `stayCount / inferredStayCount / tripCount / gapCount / uncertainDurationMs / bridgedGapCount` 更新为裁剪后计数；`stayCount` 含推断停留，`inferredStayCount` 单列；
 - 其余统计字段（`inputPointCount`、`acceptedPointCount`、排除计数、outliers、continuityBreaks、droppedShortMovement、demotedWeakSignalStayCount 等）保留窗口分析结果；
-- 这意味着日视图展示的统计计数是“当天事件数”，但输入/过滤计数是 ±4h 窗口口径；UI 若展示这些统计需注意口径（见第 12 节）。
+- 这意味着日视图展示的统计计数是“当天事件数”，但输入/过滤计数是有效缓冲窗口（默认 ±12h）口径；UI 若展示这些统计需注意口径（见第 12 节）。
 
 #### 日视图 UI 调用链
 
@@ -1438,7 +1482,7 @@ v_{\text{bridge}} = \frac{\operatorname{haversineKm}(a,b)}{dt/3600000}
 
 - 仅 `selection is TimeSelection.Day` 时构建 `timelineDeferred`；
 - `dayStart/dayEnd` 用设备时区 `ZoneId.systemDefault()` 计算自然日 `[00:00, 次日00:00)`；
-- 读取 `gps_tracker_state` 的 `geofence_pause_periods`，解码后调用
+- 读取 `gps_tracker_state` 的 `geofence_pause_periods`，按 `TimelineAnalyzer.dayContextBufferMs(TimelineParams.DEFAULT)`（默认 12h）计算窗口起点/终点，解码后调用
   `GeofencePauseHistory.syntheticPoints(periods, windowStart, windowEnd)`；
 - `analysisInput = if (synthetic.isEmpty()) snapshot else snapshot + synthetic`；
 - `TimelineAnalyzer.analyzeDay(analysisInput, dayStart, dayEnd, zone=zone)`；
@@ -1466,11 +1510,14 @@ v_{\text{bridge}} = \frac{\operatorname{haversineKm}(a,b)}{dt/3600000}
 | 徒步穿越山林弱信号休息 | 精度可能差；速度档位低；静止识别低频记录 | 若精度差但周边移动速度未同时超过 15km/h，`hasMovingContext=false` → 保留停留；避免真实休息被误杀 | 8.7 |
 | 徒步慢速移动 + 隧道/弱信号缺口 | 低频点；缺口可能 15–60min | 缺口直线速度 ≥2km/h、两端 >2km/h → 可续接；2km/h 下限兼容徒步慢移 | 8.9 |
 | 飞机/高铁/汽车长段地图连线 | — | `LineRules` 先判断 baseBreak，再按 rail/flight/car 例外恢复连线；`TrackMotionPolicy` 先剔除不连续高速跳点 | 7.2 |
-| 跨午夜停留 | 两日都记录；跨日连续窗口看到完整停留 | `analyzeDay` ±4h 窗口识别，再分别裁剪：前一天事件到 23:59/次日边界，后一天从 00:00 开始；两天均可见，事件被自然日切成两个显示段（但基于同一连续事件裁剪，不会在午夜被误判为新事件） | 8.14 |
-| 跨午夜行程 | 同上 | ±4h 窗口识别整段，日裁剪时在日边界线性插值（非 Gap 处）；若跨午夜在 Gap 内则不伪造插值；前一天显示到边界、后一天从边界开始 | 8.14 |
+| 跨午夜停留 | 两日都记录；跨日连续窗口看到完整停留 | `analyzeDay` 默认 ±12h 有效窗口识别，再分别裁剪：前一天事件到 23:59/次日边界，后一天从 00:00 开始；两天均可见，事件被自然日切成两个显示段（基于同一连续事件裁剪，不会在午夜被误判为新事件） | 8.14 |
+| 跨午夜行程 | 同上 | 有效窗口识别整段，日裁剪时在日边界线性插值（非 Gap 处）；若跨午夜在 Gap 内则不伪造插值；前一天显示到边界、后一天从边界开始 | 8.14 |
+| 跨午夜同地缺口推断 | 夜间长时间无定位，次日恢复 | 12h 上限内先由完整窗口生成推断停留，两日裁剪后保留同一稳定 ID 与证据点，按天分别计算展示时长、分别计入 `inferredStayCount` | 8.11.1、8.14 |
 | 同一天多次出行 | 正常记录 | 多个停留锚点之间多个 Trip；每段独立编号与分类色 | 8.8、8.11 |
 | 途中短暂停车（<15min） | 正常点 | 不形成 Stay，被并入相邻 Trip 路线；不丢点 | `minStayDurationMs` |
-| 用户关闭 GPS / 关闭软件 / 强杀 / 系统断流 | 服务停止或系统无回调；无点写入 | 时间轴只看到 GapEvent（连续段断点）；**不区分原因**，不推测停留 | 8.5、8.12 |
+| 用户关闭 GPS / 关闭软件 / 强杀 / 系统断流 | 服务停止或系统无回调；无点写入 | 若缺口前后能证明同地且满足 G1–G4（15min–12h、边界精度/点数/同 segment/至少一侧静止或两侧已有停留/行程边界），可输出低置信度推断停留；否则保留 `GapEvent`。**不区分断流原因，不伪造轨迹点，不改变行程指标** | 8.11.1、8.12 |
+| 室内停留导致定位中断（行程→行程） | 室内无 GNSS/系统不出点，缺口内无点；离开后恢复记录 | 两端行程边界同地（≤100m）、边界精度有效、同 segment、至少一侧边界静止（≤2km/h）→ G4 推断停留；两段行程保持独立，route/正式里程/缺口估算/记录路段均速不变 | 8.11.1 |
+| 已有停留与同地缺口相邻 | 停留后长时间无定位，之后仍在该地出现行程/停留 | G1/G2/G3 按共同条件 + 停留中心/质心同地判断合并或延长为低置信度推断停留；不串联多个缺口（G14） | 8.11.1 |
 | 进入围栏暂停（例如家/公司） | 连续 2 点确认进入；暂停期间不落库；离开连续 2 点确认，退出后新 segment | 暂停时间段通过合成两点生成 StayEvent（≥15min）；不作为 Gap；不跨缺口续接 | 第 6 节 |
 | 删除/禁用围栏或关闭暂停属性 | `syncGeofences` 立即 reconcile，清除暂停并恢复常规请求 | 当前暂停历史在下次状态持久化时关闭；不再新增暂停合成点 | 6.1、6.2 |
 | 不同 GPX `<trkseg>` / 不同 segment | 导入点保持 segment | 地图不跨段连线；时间轴 `splitContinuity` 仍会因时间/跳点断开，但 `bridgeGap` 因 `a.segment != b.segment` 不续接；不会错误合并不同轨迹段 | 7.2、8.9 |
@@ -1485,7 +1532,7 @@ v_{\text{bridge}} = \frac{\operatorname{haversineKm}(a,b)}{dt/3600000}
 2. **时间轴确定性**：`TimelineAnalyzer` 纯函数式读取输入列表并返回新事件；相同输入与 `TimelineParams` 输出一致（测试覆盖重复分析幂等）。
 3. **时间轴事件不重叠**：停留、行程、缺口均由互斥区段推导；排序按 start/end/id。
 4. **停留必须有真实持续时间证据**：≥15min，且通过路径平均速度与首尾净位移检查；边界修剪仍需维持 15min。
-5. **数据缺失不伪装成停留**：连续段空档只生成 `GapEvent` 或用于跨缺口续接，不生成停留（围栏暂停合成点是明确的例外：它是已知的“围栏内停留”语义，不是数据缺失）。
+5. **数据缺失不伪装成确认停留**：连续段空档默认只生成 `GapEvent` 或用于跨缺口续接；只有满足 G1–G4 同地边界证据的缺口才生成 `inferred=true / INCOMPLETE / LOW` 推断停留，且不写原始点、不伪造 route（围栏暂停合成点是已知的“围栏内停留”语义，不是数据缺失）。
 6. **跨缺口续接有物理与运动约束**：只相邻段、两端必须贴着缺口、边界移动 >2km/h、直线速度 2–1200km/h、缺口 ≤60min、非围栏暂停、同 segment。
 7. **采样落库事务一致性**：点位与采样状态在同一 SQLite 事务，失败不提交内存状态；`lastAccepted`、`lastSaved` 不因失败推进。
 8. **生命周期安全**：generation + session + requestId 三层校验，停止/重启后的迟到回调不能写入新会话。
@@ -1494,26 +1541,30 @@ v_{\text{bridge}} = \frac{\operatorname{haversineKm}(a,b)}{dt/3600000}
 11. **围栏优先级最高**：通知状态、请求策略、保存门控均优先受 `geofencePaused` 约束；即使开启徒步高精度，暂停通知仍显示“暂停中”。
 12. **离散点不伪装轨迹**：照片/到访点永不连线，时间轴不把照片作为轨迹事件来源。
 13. **地图缺口不伪造点**：日裁剪插值仅在非 Gap 间隔执行；跨缺口只渲染灰色直线，不向原始 route 写合成点（`TripGap` 只是元数据）。
+14. **同地缺口推断独立于行程**：G1–G4 在既有 `mergeBridgedTrips` 之后后处理，只消费缺口/调整停留，不修改任何 `TripEvent` 的 route、`distanceMeters`、`estimatedGapDistanceMeters`、`avgSpeedKmh`；关闭 `inferredStayEnabled` 时事件、ID 与统计与旧版完全一致；多个缺口不串联推断。
 
 ---
 
 ## 11. 当前测试证据与覆盖范围
 
-### 11.1 最近一次本地验证（工作区产物时间 2027-01-02 11:30–11:31）
+### 11.1 最近一次本地验证（2027-01-02，G1–G4 同地缺口推断阶段）
 
 - 单元测试：`app/build/test-results/testDebugUnitTest`
-  - **44 个测试套件，391 个测试**
-  - **0 失败，0 错误，1 跳过**
+  - **48 个测试套件，433 个测试**
+  - **0 失败，0 错误，1 跳过，432 通过**
   - 跳过项：`TimelineRealDataValidationSuite.validateRealBackupDays`（未设置真实备份环境变量时按设计跳过，不伪造真实数据验证）
-- `lintDebug`：通过（0 errors；既有 warnings 未扩展）
-- `assembleDebug`、`assembleRelease`：构建通过
-- 模拟器冒烟：Debug 包安装到 `emulator-5554`（软件加速）启动正常，海拔弹窗/设置页数据卡片核对通过；未安装真机。
+- `lintDebug`：通过（**0 errors，35 warnings**；均为既有告警）
+- `assembleDebug`：**BUILD SUCCESSFUL**（arm64-v8a / armeabi-v7a / x86 / x86_64 debug APK）
+- 本轮未构建 Release、未提交/推送、未安装真机；之前的模拟器冒烟不属于本轮验证，不能当作推断停留的真机验收。
 
 ### 11.2 与 GPS TRACK/时间轴直接相关的测试套件
 
 | 套件 | 测试数 | 覆盖重点 |
 |---|---:|---|
 | `TimelineAnalysisSuite` | 48 | 停留/行程/缺口主流程、同时间戳冲突、孤立/连续跳点、精度过滤、空输入/非法输入、短移动丢弃、多次出行、仅单侧停留、幂等、事件不重叠、照片关联、跨午夜等 |
+| `TimelineIndoorDriftSuite` | 5 | 室内单点往返漂移剔除与停留恢复、低速连续步行保留、有速度证据急转保留、速度缺失保守保留、围栏暂停点/跨缺口不处理 |
+| `TimelineInferredStaySuite` | 20 | G4 同地缺口推断：左右/双侧静止证据、两侧移动拒绝、单点/精度异常、99/101m、15min/12h 边界、行程 route/里程/均速不变、重复分析幂等、跨午夜稳定 ID、围栏暂停不吞并、不同/空 segment、关闭开关回退、关闭推断不影响隧道续接、真机模式 G1+G4 合成场景 |
+| `TimelineStayGapInferenceSuite` | 13 | G1–G3 同地缺口：停留→停留合并、停留→行程/行程→停留延长、异地/超 12h/精度异常/分段不同不推断、行程指标不变、原始点引用保留、地点编号、G14 多缺口不串联、跨午夜 G1 稳定 ID、关闭开关回退 |
 | `TunnelTimelineSuite` | 25 | 隧道/弱信号缺口续接：徒步慢速缺口、驾车、高铁、民航 900km/h、>1200km/h 不续接、缺口上限/下限、59:59/60:00/60:01 边界、停止后新 session 不续接、缺口正式里程与估算距离口径、弱信号停留降级、Doppler 静止证据保留、山林休息保留、双缺口估算分别累计等 |
 | `CrossMidnightTimelineSuite` | 7 | 跨午夜短停留两天可见、8/12/14 小时跨午夜停留按天裁剪、跨午夜行程按天裁剪时长/里程/均速、跨午夜缺口不伪造插值且两天不计重复缺口距离、日内完整缺口只计一次、前一天晚事件不影响当日编号 |
 | `TimelineGapMapJsonSuite` | 3 | 拼接过缺口路线时地图分段、灰色 gap LineString、起终点/路线坐标与属性 |
@@ -1535,7 +1586,7 @@ v_{\text{bridge}} = \frac{\operatorname{haversineKm}(a,b)}{dt/3600000}
 | `Stage5SamplingReliabilitySuite` | 12 | 采样可靠性阶段测试 |
 | `GpsTrackerFeatureTest` | 3 | GPS TRACK 打开/停止/恢复策略 |
 
-其余套件（数据备份/导入导出/热力/地图 UI 等）合计构成 44 套件总数；本表聚焦 GPS TRACK 相关覆盖。
+其余套件（数据备份/导入导出/热力/地图 UI 等）合计构成 47 套件总数；本表聚焦 GPS TRACK 相关覆盖。
 
 ### 11.3 已覆盖但需注意证据边界
 
@@ -1566,7 +1617,7 @@ v_{\text{bridge}} = \frac{\operatorname{haversineKm}(a,b)}{dt/3600000}
    - `distanceMeters` 已改为只统计连续记录路段，不含缺口两端直线弦长；
    - 新增 `estimatedGapDistanceMeters` 单独保存缺口直线估算，不进入正式里程、统计或后续汇总；
    - `avgSpeedKmh` 已改为“记录路段里程 / 各连续记录路段内部有效时间跨度之和”，不含缺口时间；
-   - 地图时间轴文案已改为“记录路段均速”；
+   - 地图时间轴文案已由“记录路段均速”统一为“平均速度”；
    - 日裁剪使用同一指标函数；跨午夜缺口不会在两天累计估算距离，两日正式里程之和与完整行程一致；同一行程多个缺口分别累计估算距离且正式里程不重复；
    - 已补测试：59:59/60:00/60:01 缺口边界、停止后新 session 不续接、双缺口估算分别累计、跨午夜缺口不重复计、日内完整缺口只计一次、8/12/14 小时跨午夜停留裁剪。
 
@@ -1583,10 +1634,10 @@ v_{\text{bridge}} = \frac{\operatorname{haversineKm}(a,b)}{dt/3600000}
    - 如跨设备恢复备份，时间轴中的围栏合成停留可能丢失或依赖当前设备 prefs；请确认是否需要把暂停历史纳入备份/数据库。
 
 6. **日视图统计口径混合**
-   - `analyzeDay` 使用 ±4h 窗口分析后裁剪；
-   - `stayCount/tripCount/gapCount/uncertainDurationMs/bridgedGapCount` 为裁剪后当天计数；
+   - `analyzeDay` 使用默认 ±12h 有效窗口（关闭推断时 ±4h）分析后裁剪；
+   - `stayCount/tripCount/gapCount/uncertainDurationMs/bridgedGapCount` 为裁剪后当天计数；`stayCount` 含推断停留，`inferredStayCount` 单独给出，`uncertainDurationMs` 只计剩余 Gap；
    - `inputPointCount/acceptedPointCount/排除计数/outliers/continuityBreaks/droppedShortMovement/demotedWeakSignalStayCount` 保留窗口分析计数；
-   - 若未来在 UI 或报告中展示这些统计字段，需要明确“事件数=当天，过滤统计=±4h 窗口”的口径，避免误读。
+   - 若未来在 UI 或报告中展示这些统计字段，需要明确“事件数=当天，过滤统计=有效窗口”的口径，避免误读。
 
 7. **边界闭区间细节**
    - `analyzeDay` 的点过滤使用 `t in windowStart..windowEnd`（闭区间）；
@@ -1611,8 +1662,14 @@ v_{\text{bridge}} = \frac{\operatorname{haversineKm}(a,b)}{dt/3600000}
     - 时间轴当前不计算/不展示爬升、最高海拔、平均海拔；这是明确暂缓的需求，不属于本轮缺失。
 
 11. **工作区状态**
-    - 当前文档对应 `feat/altitude-location-chip` 工作区，存在未提交改动（含时间轴、UI、围栏、采样测试等）以及新增文件（`GeofencePauseHistory.kt`、`LocationPlaceResolver.kt`、`TripPalette.kt` 及多个 Suite）；
-    - 审核前应确认交付的是这个工作区快照还是后续提交后的 commit；本文第 13 节给出关键文件短哈希用于对齐快照。
+    - 当前文档对应 `main`（HEAD `e308ebb`）工作区，含未提交改动：`TimelineAnalysis.kt`（G1–G4 推断）、`TvAppState.kt`（12h 合成点窗口）、`docs/qa/` 文档，以及新增测试 `TimelineInferredStaySuite.kt`、`TimelineStayGapInferenceSuite.kt`；
+    - 尚未 commit / push / 发布 / 安装真机；本文第 13 节给出关键文件短哈希用于对齐快照。
+
+12. **同地缺口推断停留是低置信度估计，不是确认事实**
+    - G1–G4 只能利用缺口两侧有限的边界证据；尤其 G4 一侧静止并不能证明整个缺口期间一直停留，因此固定标记 `inferred=true / INCOMPLETE / LOW`，供内部审计与后续 UI 区分；
+    - G10（稀疏原始点推断停留）按评审意见暂缓，当前不实现；G14 多缺口不串联，防止推断停留跨越多个缺口无限延长；
+    - 真实 2027-01-02 数据复算只读：132 点中输出 2 个确认停留、1 个 G4 推断停留（98.4 分钟）、2 段行程、3 个剩余缺口；两段行程的 route/正式里程/缺口估算/记录路段均速与关闭推断时完全一致；
+    - UI 尚未加“约/估计”标识，默认沿用现有停留行样式；是否展示由产品确认，且不得展示定位中断/边界不完整等诊断文案。
 
 ---
 
@@ -1647,18 +1704,18 @@ v_{\text{bridge}} = \frac{\operatorname{haversineKm}(a,b)}{dt/3600000}
 
 | 文件 | SHA-256 前 16 位 |
 |---|---|
-| `TimelineAnalysis.kt` | `598e23471a7d2ae1` |
+| `TimelineAnalysis.kt` | `fd304c790abad737` |
 | `DynamicSamplingController.kt` | `1012fd283acc55d4` |
 | `LocationTrackingService.kt` | `cf7ed378ee82ab48` |
 | `SamplingSessionActor.kt` | `775faba0df7137d0` |
-| `TvAppState.kt` | `77abdebc26bbfab1` |
+| `TvAppState.kt` | `cd21d86a9d5d4c73` |
 
 测试与任务书：
 
 - `docs/qa/TIMELINE_IMPROVEMENT_TASKBOOK.md`（时间轴改造任务书与执行记录）
 - `docs/qa/TIMELINE_QA.md`（上一阶段 QA 记录，部分口径为旧版；如与本文冲突，以本文当前代码与测试报告为准）
 - `docs/qa/TIMELINE_TEST_EXECUTION_REPORT.md`（上一阶段专项报告，可能早于当前工作区最新改动）
-- `app/build/test-results/testDebugUnitTest/`（最近一轮 JUnit XML：44 套件、391 测试、0 失败/0 错误/1 跳过）
+- `app/build/test-results/testDebugUnitTest/`（最近一轮 JUnit XML：47 套件、428 测试、0 失败/0 错误/1 跳过）
 
 ---
 
@@ -1667,8 +1724,9 @@ v_{\text{bridge}} = \frac{\operatorname{haversineKm}(a,b)}{dt/3600000}
 1. 时间轴 `detectStays` 的多重几何/速度约束是否满足产品对“停留”的定义，特别是缓慢移动与真实静止的区分。
 2. 跨缺口续接的速度范围 `[2, 1200] km/h`、缺口上限 60 分钟、边界移动 >2km/h 是否合理覆盖驾车/高铁/飞机/徒步，同时不错误连接不相关事件。
 3. 弱信号停留过滤的“精度 >50m + 前后 >15km/h + Doppler 静止证据”策略是否与目标场景一致，是否需要基于真实数据调整。
-4. 日视图 ±4h 缓冲与跨午夜裁剪、Gap 不插值、统计口径混合的影响。
+4. 日视图 ±12h 有效缓冲（关闭推断时 ±4h）与跨午夜裁剪、Gap 不插值、统计口径混合的影响。
 5. 围栏暂停期间持续定位流、暂停历史不进入 SQLite/备份、暂停历史 300 条上限是否符合产品与隐私预期。
 6. 已是修复项：缺口里程/记录路段均速口径已按审查意见落地，后续只需核对真实数据展示是否需要额外露出“缺口直线估算”。
 7. 采样层/时间轴层 `maxPlausibleSpeed` 常量差异（1260 vs 1200 km/h）是否接受。
 8. 测试覆盖是否足以覆盖真实场景；特别是真机、长隧道、高铁/飞机、山林弱信号、跨午夜真实数据验收尚未完成，不能把合成测试结果等同真实准确率。
+9. G1–G4 同地缺口推断的边界证据、12h 上限、稳定 ID、关闭开关回退、不改变行程指标是否满足产品预期；G10 暂缓与 UI “约/估计”文案待确认项是否记录清楚。

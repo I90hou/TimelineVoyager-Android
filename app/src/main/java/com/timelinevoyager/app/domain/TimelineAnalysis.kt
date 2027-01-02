@@ -35,12 +35,21 @@ data class TimelineParams(
     val maxBridgeGapMs: Long = 60 * 60_000L,
     val bridgeMinSpeedKmh: Double = 2.0,
     val bridgeMaxSpeedKmh: Double = 1200.0,
+    /** 缺口两侧同地推断停留：仅作为低置信度推断，不修改原始点、不伪造轨迹。 */
+    val inferredStayEnabled: Boolean = true,
+    val inferredStayMaxGapMs: Long = 12 * 60 * 60_000L,
+    val inferredStaySamePlaceMeters: Double = 100.0,
+    val inferredStayBoundaryAccuracyMeters: Double = 50.0,
     /** 弱信号停留判定：已知定位精度的中位数超过该值且周边有明显高速移动时，不把低速簇判为地点。 */
     val stayMaxMedianAccuracyMeters: Double = 50.0,
     val weakSignalContextWindowMs: Long = 120_000L,
     val weakSignalContextMinSpeedKmh: Double = 15.0,
     /** 簇内 Doppler 速度中位数不超过该值（m/s）时，视为有静止速度证据，保留停留。 */
-    val weakSignalStationaryVelocityMps: Double = 1.0
+    val weakSignalStationaryVelocityMps: Double = 1.0,
+    /** 室内弱信号单点往返漂移：单点离前后点均超过此距离，且前后点彼此靠近、速度接近静止时剔除。 */
+    val driftSpikeMinExcursionMeters: Double = 50.0,
+    val driftSpikeMaxReturnGapMeters: Double = 30.0,
+    val driftSpikeMaxStationaryVelocityMps: Double = 1.0
 ) {
     companion object {
         val DEFAULT = TimelineParams()
@@ -50,6 +59,7 @@ data class TimelineParams(
 enum class TimelineStatus { CONFIRMED, INCOMPLETE, UNCERTAIN }
 enum class TimelineConfidence { HIGH, MEDIUM, LOW }
 enum class GapReason { LOCATION_GAP }
+enum class StayBoundaryRestEvidence { LEFT, RIGHT, BOTH }
 
 data class TimelinePointQuality(
     val totalPoints: Int = 0,
@@ -82,7 +92,11 @@ data class StayEvent(
     val linkedPhotos: List<TrackPoint>,
     val quality: TimelinePointQuality,
     override val status: TimelineStatus = TimelineStatus.CONFIRMED,
-    override val confidence: TimelineConfidence = TimelineConfidence.MEDIUM
+    override val confidence: TimelineConfidence = TimelineConfidence.MEDIUM,
+    /** true 表示由缺口两侧同地证据推断出的低置信度停留，不是从停留点簇直接确认。 */
+    val inferred: Boolean = false,
+    /** G4 推断停留的边界静止证据来源，仅用于测试与内部审计，不展示给用户。 */
+    val boundaryRestEvidence: StayBoundaryRestEvidence? = null
 ) : TimelineEvent
 
 /** 行程中被定位缺口桥接的一段直线；仅用于渲染灰色缺口，不向原始数据写入合成点。 */
@@ -143,6 +157,7 @@ data class TimelineAnalysisStats(
     val continuityBreaks: Int = 0,
     val droppedShortMovementCount: Int = 0,
     val stayCount: Int = 0,
+    val inferredStayCount: Int = 0,
     val tripCount: Int = 0,
     val gapCount: Int = 0,
     val uncertainDurationMs: Long = 0L,
@@ -172,6 +187,19 @@ object TimelineAnalyzer {
 
     /** 日视图分析窗口在自然日前后各扩展 4 小时，保证跨午夜停留/行程能连续识别后再裁剪。 */
     const val DAY_CONTEXT_BUFFER_MS = 4 * 60 * 60_000L
+
+    /**
+     * 日视图有效上下文缓冲：启用缺口同地推断时，必须至少覆盖单次推断上限，
+     * 否则在日视图里拿不到 12 小时跨午夜缺口两侧的完整证据。
+     */
+    fun dayContextBufferMs(
+        params: TimelineParams = TimelineParams.DEFAULT,
+        baseBufferMs: Long = DAY_CONTEXT_BUFFER_MS
+    ): Long = if (params.inferredStayEnabled) {
+        maxOf(baseBufferMs, params.inferredStayMaxGapMs)
+    } else {
+        baseBufferMs
+    }
 
     private const val MIN_EDGE_FOR_TRIM_METERS = 10.0
     private const val MIN_TIME_STEP_MS = 1L
@@ -214,7 +242,7 @@ object TimelineAnalyzer {
         accepted.sortBy { it.time ?: Long.MIN_VALUE }
         stats.accepted = accepted.size
 
-        val cleaned = removeSinglePointOutliers(accepted, params)
+        val cleaned = removeIsolatedDriftSpikes(removeSinglePointOutliers(accepted, params), params)
         stats.outliers = accepted.size - cleaned.size
 
         val segments = splitContinuity(cleaned, params) { stats.continuityBreaks++ }
@@ -279,9 +307,15 @@ object TimelineAnalyzer {
         stats.bridgedGapCount = bridgedGaps.size
         val bridgedGapKeys = bridgedGaps.map { it.fromTime to it.toTime }.toSet()
         val unbridgedGaps = rawGaps.filterNot { (it.start to it.end) in bridgedGapKeys }
+        val gapResolution = if (params.inferredStayEnabled) {
+            resolveSamePlaceGapStays(rawStays, finalTrips, unbridgedGaps, params)
+        } else {
+            GapInferenceResult(rawStays.toList(), unbridgedGaps)
+        }
+        val remainingGaps = gapResolution.remainingGaps
 
         // 地点编号：按开始时间排序，100 米内复用首次出现的地点编号（与停留事件分开编号）。
-        val sortedStays = rawStays.sortedBy { it.points.first().time ?: 0L }
+        val sortedStays = gapResolution.stays.sortedBy { it.points.first().time ?: 0L }
         val anchors = ArrayList<Pair<Double, Double>>()
         val stayEvents = ArrayList<StayEvent>()
         for (stay in sortedStays) {
@@ -299,10 +333,14 @@ object TimelineAnalyzer {
             val start = stay.points.first().time ?: 0L
             val end = stay.points.last().time ?: 0L
             val quality = qualityOf(stay.points, params)
-            val confidence = when {
-                stay.points.size >= 3 && quality.goodAccuracyPoints * 2 >= stay.points.size -> TimelineConfidence.HIGH
-                quality.unknownAccuracyPoints == stay.points.size -> TimelineConfidence.LOW
-                else -> TimelineConfidence.MEDIUM
+            val confidence = if (stay.inferred) {
+                TimelineConfidence.LOW
+            } else {
+                when {
+                    stay.points.size >= 3 && quality.goodAccuracyPoints * 2 >= stay.points.size -> TimelineConfidence.HIGH
+                    quality.unknownAccuracyPoints == stay.points.size -> TimelineConfidence.LOW
+                    else -> TimelineConfidence.MEDIUM
+                }
             }
             val linked = photos.filter { photo ->
                 val pt = photo.time ?: return@filter false
@@ -310,7 +348,7 @@ object TimelineAnalyzer {
             }
             stayEvents.add(
                 StayEvent(
-                    id = "stay-$start-$placeNumber",
+                    id = stay.inferredId ?: "stay-$start-$placeNumber",
                     placeNumber = placeNumber,
                     lat = stay.lat,
                     lng = stay.lng,
@@ -319,8 +357,10 @@ object TimelineAnalyzer {
                     points = stay.points.toList(),
                     linkedPhotos = linked.toList(),
                     quality = quality,
-                    status = TimelineStatus.CONFIRMED,
-                    confidence = confidence
+                    status = if (stay.inferred) TimelineStatus.INCOMPLETE else TimelineStatus.CONFIRMED,
+                    confidence = confidence,
+                    inferred = stay.inferred,
+                    boundaryRestEvidence = stay.boundaryRestEvidence
                 )
             )
         }
@@ -364,7 +404,7 @@ object TimelineAnalyzer {
             )
         }
 
-        val gapEvents = unbridgedGaps.map { gap ->
+        val gapEvents = remainingGaps.map { gap ->
             GapEvent(
                 id = "gap-${gap.start}-${gap.end}",
                 startTime = gap.start,
@@ -380,6 +420,7 @@ object TimelineAnalyzer {
         events.sortWith(compareBy<TimelineEvent> { it.startTime }.thenBy { it.endTime }.thenBy { it.id })
 
         stats.stayCount = stayEvents.size
+        stats.inferredStayCount = stayEvents.count { it.inferred }
         stats.tripCount = tripEvents.size
         stats.gapCount = gapEvents.size
         stats.uncertainMs = gapEvents.sumOf { it.durationMs }
@@ -402,8 +443,9 @@ object TimelineAnalyzer {
         if (dayEnd <= dayStart) {
             return TimelineResult(emptyList(), TimelineAnalysisStats(), params, zone)
         }
-        val windowStart = dayStart - bufferMs
-        val windowEnd = dayEnd + bufferMs
+        val effectiveBufferMs = dayContextBufferMs(params, bufferMs)
+        val windowStart = dayStart - effectiveBufferMs
+        val windowEnd = dayEnd + effectiveBufferMs
         val windowPoints = rawPoints.filter { p ->
             val t = p.time
             t != null && t in windowStart..windowEnd
@@ -426,7 +468,14 @@ object TimelineAnalyzer {
         if (rangeEnd <= rangeStart) {
             return TimelineResult(
                 emptyList(),
-                result.stats.copy(stayCount = 0, tripCount = 0, gapCount = 0, uncertainDurationMs = 0L, bridgedGapCount = 0),
+                result.stats.copy(
+                    stayCount = 0,
+                    inferredStayCount = 0,
+                    tripCount = 0,
+                    gapCount = 0,
+                    uncertainDurationMs = 0L,
+                    bridgedGapCount = 0
+                ),
                 params,
                 zone
             )
@@ -438,7 +487,13 @@ object TimelineAnalyzer {
             val start = maxOf(stay.startTime, rangeStart)
             val end = minOf(stay.endTime, rangeEnd)
             if (end <= start) continue
-            val pts = stay.points.filter { p -> val t = p.time; t != null && t in rangeStart..rangeEnd }
+            // 推断停留的原始点只是缺口两侧证据点；跨午夜裁剪时保留完整证据点，
+            // 仅按自然日裁剪事件时间范围，保证两天使用同一事件身份与证据。
+            val pts = if (stay.inferred) {
+                stay.points
+            } else {
+                stay.points.filter { p -> val t = p.time; t != null && t in rangeStart..rangeEnd }
+            }
             val photos = stay.linkedPhotos.filter { p -> val t = p.time; t != null && t in rangeStart..rangeEnd }
             preparedStays.add(ClippedStay(stay, start, end, pts, photos, qualityOf(pts, params)))
         }
@@ -458,14 +513,18 @@ object TimelineAnalyzer {
                 anchors.add(item.base.lat to item.base.lng)
                 placeNumber = anchors.size
             }
-            val confidence = when {
-                item.points.size >= 3 && item.quality.goodAccuracyPoints * 2 >= item.points.size -> TimelineConfidence.HIGH
-                item.quality.unknownAccuracyPoints == item.points.size -> TimelineConfidence.LOW
-                else -> TimelineConfidence.MEDIUM
+            val confidence = if (item.base.inferred) {
+                TimelineConfidence.LOW
+            } else {
+                when {
+                    item.points.size >= 3 && item.quality.goodAccuracyPoints * 2 >= item.points.size -> TimelineConfidence.HIGH
+                    item.quality.unknownAccuracyPoints == item.points.size -> TimelineConfidence.LOW
+                    else -> TimelineConfidence.MEDIUM
+                }
             }
             stayEvents.add(
                 StayEvent(
-                    id = "stay-${item.start}-$placeNumber",
+                    id = if (item.base.inferred) item.base.id else "stay-${item.start}-$placeNumber",
                     placeNumber = placeNumber,
                     lat = item.base.lat,
                     lng = item.base.lng,
@@ -475,7 +534,9 @@ object TimelineAnalyzer {
                     linkedPhotos = item.linkedPhotos,
                     quality = item.quality,
                     status = item.base.status,
-                    confidence = confidence
+                    confidence = confidence,
+                    inferred = item.base.inferred,
+                    boundaryRestEvidence = item.base.boundaryRestEvidence
                 )
             )
         }
@@ -557,6 +618,7 @@ object TimelineAnalyzer {
         events.sortWith(compareBy<TimelineEvent> { it.startTime }.thenBy { it.endTime }.thenBy { it.id })
         val stats = result.stats.copy(
             stayCount = stayEvents.size,
+            inferredStayCount = stayEvents.count { it.inferred },
             tripCount = tripEvents.size,
             gapCount = gapEvents.size,
             uncertainDurationMs = gapEvents.sumOf { it.durationMs },
@@ -705,6 +767,65 @@ object TimelineAnalyzer {
     }
 
     /**
+     * 剔除室内弱信号造成的单点往返漂移：
+     * 中间点离前后点都较远，但前后点彼此靠近，形成“跳出去又跳回来”，
+     * 且相邻点有接近静止的 Doppler 速度证据时，仅忽略该分析点，不修改原始数据。
+     * 只处理孤立单点，不跨定位缺口/围栏暂停点，速度证据不足时保守保留。
+     */
+    private fun removeIsolatedDriftSpikes(points: List<TrackPoint>, params: TimelineParams): List<TrackPoint> {
+        if (points.size < 3) return points
+        val out = ArrayList<TrackPoint>(points.size)
+        var lastDropped = -2
+        for (i in points.indices) {
+            if (i == 0 || i == points.lastIndex || i == lastDropped + 1) {
+                out.add(points[i])
+                continue
+            }
+            if (isIsolatedDriftSpike(points[i - 1], points[i], points[i + 1], params)) {
+                lastDropped = i
+            } else {
+                out.add(points[i])
+            }
+        }
+        return out
+    }
+
+    private fun isIsolatedDriftSpike(
+        prev: TrackPoint,
+        cur: TrackPoint,
+        next: TrackPoint,
+        params: TimelineParams
+    ): Boolean {
+        if (prev.kind != KIND_TRACK || cur.kind != KIND_TRACK || next.kind != KIND_TRACK) return false
+        val tp = prev.time ?: return false
+        val tc = cur.time ?: return false
+        val tn = next.time ?: return false
+        if (tp >= tc || tc >= tn) return false
+        if (tc - tp > params.maxGapMs || tn - tc > params.maxGapMs) return false
+        val incoming = distanceMeters(prev.lat, prev.lng, cur.lat, cur.lng)
+        val outgoing = distanceMeters(cur.lat, cur.lng, next.lat, next.lng)
+        if (incoming < params.driftSpikeMinExcursionMeters || outgoing < params.driftSpikeMinExcursionMeters) {
+            return false
+        }
+        val returnGap = distanceMeters(prev.lat, prev.lng, next.lat, next.lng)
+        if (returnGap > params.driftSpikeMaxReturnGapMeters) return false
+        if (returnGap > minOf(incoming, outgoing) * 0.5) return false
+        val curVelocity = cur.velocity
+        if (curVelocity == null || !curVelocity.isFinite() || curVelocity < 0.0) return false
+        if (curVelocity > params.driftSpikeMaxStationaryVelocityMps) return false
+        val knownSpeeds = ArrayList<Double>(3)
+        for (p in listOf(prev, cur, next)) {
+            val v = p.velocity
+            if (v != null && v.isFinite() && v >= 0.0) knownSpeeds.add(v)
+        }
+        if (knownSpeeds.size < 2) return false
+        knownSpeeds.sort()
+        val n = knownSpeeds.size
+        val median = if (n % 2 == 1) knownSpeeds[n / 2] else (knownSpeeds[n / 2 - 1] + knownSpeeds[n / 2]) / 2.0
+        return median <= params.driftSpikeMaxStationaryVelocityMps
+    }
+
+    /**
      * 同一时间戳存在多个相距超过停留半径的候选点时，只保留最接近前后正常点的那个；
      * 相距在半径内则视为同刻漂移/重复采样，全部保留由后续空间聚簇处理。
      */
@@ -799,7 +920,15 @@ object TimelineAnalyzer {
         val segmentIndex: Int,
         val points: List<TrackPoint>,
         val lat: Double,
-        val lng: Double
+        val lng: Double,
+        val inferred: Boolean = false,
+        val inferredId: String? = null,
+        val boundaryRestEvidence: StayBoundaryRestEvidence? = null
+    )
+
+    private data class GapInferenceResult(
+        val stays: List<RawStay>,
+        val remainingGaps: List<RawGap>
     )
 
     private data class RawTrip(
@@ -1205,6 +1334,242 @@ object TimelineAnalyzer {
         )
     }
 
+    /**
+     * 同地缺口推断统一入口（G1–G4）。
+     *
+     * 在既有 mergeBridgedTrips 之后独立执行，不修改行程 route、里程与均速。
+     * 每个缺口按时间从左到右独立判断；推断停留是终止节点，不会作为后续缺口端点；
+     * 被合并/延长后原确认停留不再参与其他推断，保证多缺口冲突结果确定。
+     */
+    private fun resolveSamePlaceGapStays(
+        confirmedStays: List<RawStay>,
+        trips: List<RawTrip>,
+        gaps: List<RawGap>,
+        params: TimelineParams
+    ): GapInferenceResult {
+        if (gaps.isEmpty()) return GapInferenceResult(confirmedStays, gaps)
+
+        val active = BooleanArray(confirmedStays.size) { true }
+        val stayByStart = HashMap<Long, MutableList<Int>>()
+        val stayByEnd = HashMap<Long, MutableList<Int>>()
+        for ((index, stay) in confirmedStays.withIndex()) {
+            val start = stay.points.firstOrNull()?.time ?: continue
+            val end = stay.points.lastOrNull()?.time ?: continue
+            stayByStart.getOrPut(start) { ArrayList() }.add(index)
+            stayByEnd.getOrPut(end) { ArrayList() }.add(index)
+        }
+        val tripsByStart = trips.groupBy { it.points.firstOrNull()?.time }
+        val tripsByEnd = trips.groupBy { it.points.lastOrNull()?.time }
+        val inferredStays = ArrayList<RawStay>()
+        val remainingGaps = ArrayList<RawGap>(gaps.size)
+        val sortedGaps = gaps.sortedWith(compareBy<RawGap> { it.start }.thenBy { it.end })
+
+        for (gap in sortedGaps) {
+            val gapMs = gap.end - gap.start
+            val leftStayIndex = stayByEnd[gap.start]?.singleOrNull()?.takeIf { active[it] }
+            val rightStayIndex = stayByStart[gap.end]?.singleOrNull()?.takeIf { active[it] }
+            val leftTrip = tripsByEnd[gap.start]?.singleOrNull()
+            val rightTrip = tripsByStart[gap.end]?.singleOrNull()
+            if ((leftStayIndex != null && leftTrip != null) ||
+                (rightStayIndex != null && rightTrip != null)
+            ) {
+                remainingGaps.add(gap)
+                continue
+            }
+            when {
+                leftStayIndex != null && rightStayIndex != null -> {
+                    val leftStay = confirmedStays[leftStayIndex]
+                    val rightStay = confirmedStays[rightStayIndex]
+                    val boundary = commonSamePlaceBoundary(leftStay.points, rightStay.points, gapMs, params)
+                    if (boundary == null ||
+                        distanceMeters(leftStay.lat, leftStay.lng, rightStay.lat, rightStay.lng) >
+                        params.inferredStaySamePlaceMeters
+                    ) {
+                        remainingGaps.add(gap)
+                        continue
+                    }
+                    val combined = leftStay.points + rightStay.points
+                    val (lat, lng) = centroid(combined)
+                    val start = combined.first().time ?: gap.start
+                    val end = combined.last().time ?: gap.end
+                    active[leftStayIndex] = false
+                    active[rightStayIndex] = false
+                    inferredStays.add(
+                        RawStay(
+                            segmentIndex = leftStay.segmentIndex,
+                            points = combined,
+                            lat = lat,
+                            lng = lng,
+                            inferred = true,
+                            inferredId = "stay-inferred-$start-$end"
+                        )
+                    )
+                }
+                leftStayIndex != null && rightTrip != null -> {
+                    val leftStay = confirmedStays[leftStayIndex]
+                    val boundary = commonSamePlaceBoundary(leftStay.points, rightTrip.points, gapMs, params)
+                    if (boundary == null) {
+                        remainingGaps.add(gap)
+                        continue
+                    }
+                    val rightBoundary = boundary.second
+                    if (distanceMeters(leftStay.lat, leftStay.lng, rightBoundary.lat, rightBoundary.lng) >
+                        params.inferredStaySamePlaceMeters
+                    ) {
+                        remainingGaps.add(gap)
+                        continue
+                    }
+                    val points = leftStay.points + rightBoundary
+                    val start = points.first().time ?: gap.start
+                    val end = rightBoundary.time ?: gap.end
+                    active[leftStayIndex] = false
+                    inferredStays.add(
+                        RawStay(
+                            segmentIndex = leftStay.segmentIndex,
+                            points = points,
+                            lat = leftStay.lat,
+                            lng = leftStay.lng,
+                            inferred = true,
+                            inferredId = "stay-inferred-$start-$end"
+                        )
+                    )
+                }
+                leftTrip != null && rightStayIndex != null -> {
+                    val rightStay = confirmedStays[rightStayIndex]
+                    val boundary = commonSamePlaceBoundary(leftTrip.points, rightStay.points, gapMs, params)
+                    if (boundary == null) {
+                        remainingGaps.add(gap)
+                        continue
+                    }
+                    val leftBoundary = boundary.first
+                    if (distanceMeters(leftBoundary.lat, leftBoundary.lng, rightStay.lat, rightStay.lng) >
+                        params.inferredStaySamePlaceMeters
+                    ) {
+                        remainingGaps.add(gap)
+                        continue
+                    }
+                    val points = listOf(leftBoundary) + rightStay.points
+                    val start = leftBoundary.time ?: gap.start
+                    val end = points.last().time ?: gap.end
+                    active[rightStayIndex] = false
+                    inferredStays.add(
+                        RawStay(
+                            segmentIndex = rightStay.segmentIndex,
+                            points = points,
+                            lat = rightStay.lat,
+                            lng = rightStay.lng,
+                            inferred = true,
+                            inferredId = "stay-inferred-$start-$end"
+                        )
+                    )
+                }
+                leftTrip != null && rightTrip != null -> {
+                    val boundary = commonSamePlaceBoundary(leftTrip.points, rightTrip.points, gapMs, params)
+                    if (boundary == null) {
+                        remainingGaps.add(gap)
+                        continue
+                    }
+                    val leftRest = boundaryRestState(leftTrip.points, atEnd = true, params)
+                    val rightRest = boundaryRestState(rightTrip.points, atEnd = false, params)
+                    if (leftRest == null || rightRest == null || (!leftRest && !rightRest)) {
+                        remainingGaps.add(gap)
+                        continue
+                    }
+                    val evidence = when {
+                        leftRest && rightRest -> StayBoundaryRestEvidence.BOTH
+                        leftRest -> StayBoundaryRestEvidence.LEFT
+                        else -> StayBoundaryRestEvidence.RIGHT
+                    }
+                    val start = boundary.first.time ?: gap.start
+                    val end = boundary.second.time ?: gap.end
+                    inferredStays.add(
+                        RawStay(
+                            segmentIndex = -1,
+                            // 只引用缺口两侧原始边界点，允许与行程共享引用，不修改行程点列表。
+                            points = listOf(boundary.first, boundary.second),
+                            lat = (boundary.first.lat + boundary.second.lat) / 2.0,
+                            lng = (boundary.first.lng + boundary.second.lng) / 2.0,
+                            inferred = true,
+                            inferredId = "stay-inferred-$start-$end",
+                            boundaryRestEvidence = evidence
+                        )
+                    )
+                }
+                else -> {
+                    remainingGaps.add(gap)
+                }
+            }
+        }
+        val stays = ArrayList<RawStay>(confirmedStays.size + inferredStays.size)
+        for (i in confirmedStays.indices) if (active[i]) stays.add(confirmedStays[i])
+        stays.addAll(inferredStays)
+        return GapInferenceResult(stays, remainingGaps)
+    }
+
+    /**
+     * G1–G4 共同条件 C0：缺口时长、边界点数、精度、同非空 segment、边界距离。
+     * 返回缺口两侧原始边界点；任一条不满足返回 null。
+     */
+    private fun commonSamePlaceBoundary(
+        leftPoints: List<TrackPoint>,
+        rightPoints: List<TrackPoint>,
+        gapMs: Long,
+        params: TimelineParams
+    ): Pair<TrackPoint, TrackPoint>? {
+        if (gapMs < params.maxGapMs || gapMs < params.minStayDurationMs ||
+            gapMs > params.inferredStayMaxGapMs
+        ) return null
+        if (leftPoints.size < 2 || rightPoints.size < 2) return null
+        val leftBoundary = leftPoints.last()
+        val rightBoundary = rightPoints.first()
+        if (leftBoundary.time == null || rightBoundary.time == null) return null
+        if (leftBoundary.kind == KIND_GEOFENCE_PAUSE || rightBoundary.kind == KIND_GEOFENCE_PAUSE) return null
+        val segment = leftBoundary.segment
+        if (segment.isNullOrBlank() || rightBoundary.segment != segment) return null
+        if (!hasValidInferenceAccuracy(leftBoundary, params) ||
+            !hasValidInferenceAccuracy(rightBoundary, params)
+        ) return null
+        if (distanceMeters(leftBoundary.lat, leftBoundary.lng, rightBoundary.lat, rightBoundary.lng) >
+            params.inferredStaySamePlaceMeters
+        ) return null
+        return leftBoundary to rightBoundary
+    }
+
+    private fun centroid(points: List<TrackPoint>): Pair<Double, Double> {
+        if (points.isEmpty()) return 0.0 to 0.0
+        var lat = 0.0
+        var lng = 0.0
+        for (p in points) {
+            lat += p.lat
+            lng += p.lng
+        }
+        return lat / points.size to lng / points.size
+    }
+
+    private fun hasValidInferenceAccuracy(point: TrackPoint, params: TimelineParams): Boolean {
+        val accuracy = point.accuracy ?: return false
+        return accuracy.isFinite() && accuracy > 0.0 &&
+            accuracy <= params.inferredStayBoundaryAccuracyMeters
+    }
+
+    /**
+     * 边界静止状态：true=静止，false=移动，null=无法计算（单点、时间无效等）。
+     */
+    private fun boundaryRestState(points: List<TrackPoint>, atEnd: Boolean, params: TimelineParams): Boolean? {
+        if (points.size < 2) return null
+        val a: TrackPoint
+        val b: TrackPoint
+        if (atEnd) {
+            a = points[points.size - 2]
+            b = points[points.size - 1]
+        } else {
+            a = points[0]
+            b = points[1]
+        }
+        val speed = stepSpeedKmh(a, b) ?: return null
+        return speed <= params.edgeTrimSpeedKmh
+    }
+
     /** 缺口边界是否仍在移动：单点碎段无法证明静止，交给缺口速度条件兜底。 */
     private fun boundaryMoving(points: List<TrackPoint>, atEnd: Boolean, params: TimelineParams): Boolean {
         if (points.size < 2) return true
@@ -1337,6 +1702,7 @@ object TimelineAnalyzer {
         var continuityBreaks = 0
         var droppedShortMovement = 0
         var stayCount = 0
+        var inferredStayCount = 0
         var tripCount = 0
         var gapCount = 0
         var uncertainMs = 0L
@@ -1353,6 +1719,7 @@ object TimelineAnalyzer {
             continuityBreaks = continuityBreaks,
             droppedShortMovementCount = droppedShortMovement,
             stayCount = stayCount,
+            inferredStayCount = inferredStayCount,
             tripCount = tripCount,
             gapCount = gapCount,
             uncertainDurationMs = uncertainMs,

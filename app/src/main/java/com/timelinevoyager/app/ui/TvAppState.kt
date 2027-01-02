@@ -74,6 +74,7 @@ import com.timelinevoyager.app.domain.SpeedZone
 import com.timelinevoyager.app.domain.StatsEngine
 import com.timelinevoyager.app.domain.TimelineAnalyzer
 import com.timelinevoyager.app.domain.TimelineEvent
+import com.timelinevoyager.app.domain.TimelineParams
 import com.timelinevoyager.app.domain.TimelineResult
 import com.timelinevoyager.app.domain.StayEvent
 import com.timelinevoyager.app.domain.TripEvent
@@ -554,7 +555,7 @@ class TvAppState(
                         // 围栏暂停期间没有保存定位点，但它是“停在围栏里”的地点，不是定位中断。
                         val dayStart = selection.date.atStartOfDay(zone).toInstant().toEpochMilli()
                         val dayEnd = selection.date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-                        val buffer = TimelineAnalyzer.DAY_CONTEXT_BUFFER_MS
+                        val buffer = TimelineAnalyzer.dayContextBufferMs(TimelineParams.DEFAULT)
                         val windowStart = dayStart - buffer
                         val windowEnd = dayEnd + buffer
                         val rawPause = runCatching {
@@ -613,9 +614,6 @@ class TvAppState(
         lastRenderedZonesJson = com.timelinevoyager.app.domain.SamplingZones.toJson(currentZones)
         mapController.setTracksJson(computed.tracksJson)
         mapController.setDotsJson(computed.dotsJson)
-        mapController.setTimelineTrips(
-            if (selection is TimeSelection.Day) GeoJsonBuilder.timelineTripsJson(computed.timeline?.trips.orEmpty()) else null
-        )
         mapController.setHeatJson(GeoJsonBuilder.EMPTY)
         AppLog.i("SceneTiming", "computeMs=${tComputed - tScene} applyMs=${System.currentTimeMillis() - tComputed}")
         if (selection is TimeSelection.All && computed.visible.isNotEmpty()) {
@@ -958,6 +956,8 @@ class TvAppState(
     }
 
     private fun applyForegroundReframe(lat: Double, lng: Double) {
+        // 用户已展开时间轴或选中地点/行程时，迟到的前台定位回调不得把镜头抢回当前位置。
+        if (sheetExpanded || selectedTimelineEventId != null) return
         mapController.focus(lat, lng, STARTUP_DISTRICT_ZOOM)
     }
 
@@ -2570,7 +2570,7 @@ class TvAppState(
         selectedTimelineEventId = event.id
         when (event) {
             is StayEvent -> {
-                mapController.setTimelineHighlight(GeoJsonBuilder.timelineStayJson(event.lat, event.lng))
+                mapController.setTimelineHighlight(GeoJsonBuilder.timelineStayJson(event.lat, event.lng, TripPalette.placeHexFor(event.placeNumber)))
                 mapController.focus(event.lat, event.lng, 15.0)
             }
             is TripEvent -> {
