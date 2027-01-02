@@ -43,8 +43,8 @@ android {
         minSdk 26
         targetSdk 34
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-        versionCode 24
-        versionName "1.2.2"
+        versionCode 25
+        versionName "1.2.3"
         buildConfigField "boolean", "GPS_TRACKER_ENABLED", gpsTrackerEnabled.toString()
     }
 

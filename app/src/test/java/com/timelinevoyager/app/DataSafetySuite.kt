@@ -708,8 +708,8 @@ class DataSafetySuite {
 
     // T-23 privacy/README & version metadata static assertions
     @Test fun t23_readmeDocumentsPrivacyAutoFitAndVersion() {
-        assertEquals("1.2.2", com.timelinevoyager.app.BuildConfig.VERSION_NAME)
-        assertEquals(24, com.timelinevoyager.app.BuildConfig.VERSION_CODE)
+        assertEquals("1.2.3", com.timelinevoyager.app.BuildConfig.VERSION_NAME)
+        assertEquals(25, com.timelinevoyager.app.BuildConfig.VERSION_CODE)
         val readme = File("../../README.md").let { if (it.exists()) it else File("../README.md") }.let {
             if (it.exists()) it else File("README.md")
         }
