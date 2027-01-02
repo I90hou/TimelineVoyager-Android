@@ -224,7 +224,7 @@ object TimelineAnalyzer {
         val rawGaps = ArrayList<RawGap>()
 
         for ((segIndex, segment) in segments.withIndex()) {
-            val stays = detectStays(segment, params).filter { candidate ->
+            val detectedStays = detectStays(segment, params).filter { candidate ->
                 if (!isWeakSignalStay(candidate.points, params)) {
                     true
                 } else {
@@ -236,6 +236,7 @@ object TimelineAnalyzer {
                     keep
                 }
             }
+            val stays = mergeAdjacentSamePlaceStays(segment, detectedStays, params)
             for (s in stays) {
                 rawStays.add(RawStay(segIndex, s.points, s.lat, s.lng))
             }
@@ -934,6 +935,74 @@ object TimelineAnalyzer {
             i++
         }
         return result
+    }
+
+    /**
+     * 事后合并同地点的相邻停留片段，避免 GPS 漂移越过锚点后把同一地点拆成多个停留。
+     * 只在连续性分段内部合并，不跨越已断开的定位缺口；中间若是真实行程或明显移动也不合并。
+     */
+    private fun mergeAdjacentSamePlaceStays(
+        points: List<TrackPoint>,
+        stays: List<StayCandidate>,
+        params: TimelineParams
+    ): List<StayCandidate> {
+        if (stays.size < 2) return stays
+        val merged = ArrayList<StayCandidate>(stays.size)
+        var current = stays.first()
+        for (next in stays.drop(1)) {
+            if (canMergeSamePlaceStays(points, current, next, params)) {
+                val combined = points.subList(current.startIndex, next.endIndex + 1).toList()
+                var latSum = 0.0
+                var lngSum = 0.0
+                for (p in combined) {
+                    latSum += p.lat
+                    lngSum += p.lng
+                }
+                current = StayCandidate(
+                    startIndex = current.startIndex,
+                    endIndex = next.endIndex,
+                    points = combined,
+                    lat = latSum / combined.size,
+                    lng = lngSum / combined.size
+                )
+            } else {
+                merged.add(current)
+                current = next
+            }
+        }
+        merged.add(current)
+        return merged
+    }
+
+    private fun canMergeSamePlaceStays(
+        points: List<TrackPoint>,
+        current: StayCandidate,
+        next: StayCandidate,
+        params: TimelineParams
+    ): Boolean {
+        if (next.startIndex <= current.endIndex) return false
+        if (distanceMeters(current.lat, current.lng, next.lat, next.lng) > params.placeMergeRadiusMeters) {
+            return false
+        }
+        val bridge = points.subList(current.endIndex, next.startIndex + 1)
+        val bridgeStart = bridge.first().time ?: return false
+        val bridgeEnd = bridge.last().time ?: return false
+        val bridgeDuration = bridgeEnd - bridgeStart
+        if (bridgeDuration <= 0L || bridgeDuration > params.maxGapMs) return false
+        if (extentMeters(bridge) >= params.minTripExtentMeters) return false
+        // 中间已有足够 Doppler 速度且中位数高于静止阈值，说明在真正移动而不是坐标抖动。
+        val knownSpeeds = ArrayList<Double>(bridge.size)
+        for (p in bridge) {
+            val v = p.velocity
+            if (v != null && v.isFinite() && v >= 0.0) knownSpeeds.add(v)
+        }
+        if (knownSpeeds.size >= 2) {
+            knownSpeeds.sort()
+            val n = knownSpeeds.size
+            val median = if (n % 2 == 1) knownSpeeds[n / 2] else (knownSpeeds[n / 2 - 1] + knownSpeeds[n / 2]) / 2.0
+            if (median > params.weakSignalStationaryVelocityMps) return false
+        }
+        return true
     }
 
     private fun isStationaryEnough(points: List<TrackPoint>, params: TimelineParams): Boolean {
